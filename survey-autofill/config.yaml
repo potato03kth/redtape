@@ -1,0 +1,134 @@
+# survey-autofill 설정
+#
+# 문자열 어디에든 "TODO"가 남아 있으면 그 폼은 미완성으로 보고 어떤 명령도 시작하지 않는다.
+# 문항·보기는 반드시 GET /v/{formId} 문서 응답(HAR)에서 그대로 복사한다. 추측으로 채우지 않는다.
+#
+# 문항(fields) 항목 설명
+#   key       엑셀 머리글(참가자 시트) 또는 항목 이름(수업정보 시트). 사람이 읽는 짧은 이름.
+#   uuid      폼 필드 UUID 전체.
+#   question  화면에 보이는 질문 문구. drift 검사와 화면에서 문항을 찾는 기준이라 문자 단위로 정확해야 한다.
+#   type      choice(객관식 하나 고르기) | text(주관식)
+#   options   choice일 때 보기 화이트리스트. ①, ⑤ 같은 번호 기호까지 화면 문자열 그대로.
+#   source    수업정보(수업당 한 번, 모든 행 공통) | 참가자(사람마다)
+#   required  필수 문항 여부.
+#   default   (선택) 참가자 문항의 빈칸을 채울 값. "예외만 손 들기"로 받은 리커트 문항에만 쓴다.
+#             반드시 options 중 하나여야 한다.
+#
+# pages: 화면의 페이지 경계. 각 페이지에 나오는 문항 key를 화면 순서대로.
+
+run:
+  base_url: "https://form.kosac.re.kr"
+  headless: true
+  timeout_ms: 20000         # 요소 대기·페이지 이동 대기 한도
+  submit_timeout_ms: 30000  # 제출 응답·success 페이지 대기 한도
+  slow_mo_ms: 100           # 동작 사이 지연(사람처럼, 사이트 부담 줄이기)
+  viewport: { width: 1280, height: 900 }
+  chromium_executable: null # 보통 비워 둔다. playwright install 대신 시스템 chromium을 쓸 때만 경로 지정
+
+ui:
+  next_button: "다음 →"     # TODO: 화면 문구 확인
+  submit_button: "TODO"     # TODO: 제출 버튼 문구 확인
+
+forms:
+  성인:
+    form_id: "ftIyG1pSto90mnlABs1b"
+    pages:
+      - [TODO]
+    fields:
+      # 아래는 HAR에서 관측된 필드의 자리표시자다. uuid 뒷부분·질문 문구·보기 목록·source는 스키마 확보 후 확정.
+      - key: 교육장소명
+        uuid: "882ae9a0-TODO"
+        question: "TODO"
+        type: text
+        source: 수업정보
+        required: true
+      - key: 지역
+        uuid: "9080aa34-TODO"
+        question: "TODO"
+        type: choice
+        options: [TODO]   # 관측값 예: "⑤ 광주"
+        source: 수업정보
+        required: true
+      - key: 지역규모
+        uuid: "3256a3e4-TODO"
+        question: "TODO"
+        type: choice
+        options: [TODO]   # 관측값 예: "① 대도시(광역시 이상)"
+        source: 수업정보
+        required: true
+      - key: 장소유형
+        uuid: "221fe800-TODO"
+        question: "TODO"
+        type: choice
+        options: [TODO]   # 관측값 예: "① 아파트 커뮤니티시설"
+        source: 수업정보
+        required: true
+      - key: 수업명
+        uuid: "0e8a3051-TODO"
+        question: "TODO"
+        type: choice
+        options: [TODO]
+        source: 수업정보
+        required: true
+      - key: 나이대
+        uuid: "0089d76a-TODO"
+        question: "TODO"
+        type: choice
+        options: [TODO]   # 관측값 예: "10대", "10대 미만"
+        source: 참가자
+        required: true
+      - key: 성별
+        uuid: "109a4fae-TODO"
+        question: "TODO"
+        type: choice
+        options: [TODO]   # 관측값 예: "여자"
+        source: 참가자
+        required: true
+      - key: 미확인_35d3ffac   # 동의 문항 추정. 실제 문구 확인 후 key 변경
+        uuid: "35d3ffac-TODO"
+        question: "TODO"
+        type: choice
+        options: [TODO]   # 관측값 예: "네"
+        source: TODO
+        required: true
+      - key: 미확인_d06a8eaf   # 시간 관련 문항 추정
+        uuid: "d06a8eaf-TODO"
+        question: "TODO"
+        type: choice
+        options: [TODO]   # 관측값 예: "5분 미만"
+        source: TODO
+        required: true
+      # 만족도 리커트 15개(febc4b33 외 14개): 문항마다 아래 형식으로 하나씩 추가
+      - key: 만족도_01
+        uuid: "febc4b33-TODO"
+        question: "TODO"
+        type: choice
+        options: [TODO]   # 관측값 예: "매우 그렇다", "그렇다"
+        source: 참가자
+        required: true
+        default: "TODO"   # 현장에서 "아니면 손 드세요"로 물은 기준 답
+      - key: 주관식_5fc79ce5
+        uuid: "5fc79ce5-TODO"
+        question: "TODO"
+        type: text
+        source: 참가자
+        required: TODO
+      - key: 주관식_2018f4fe
+        uuid: "2018f4fe-TODO"
+        question: "TODO"
+        type: text
+        source: 참가자
+        required: TODO
+
+  아동:
+    form_id: "7S5kdMqAuJOQfAivnfcF"
+    pages:
+      - [TODO]
+    fields:
+      # 성인 폼과 UUID가 다르다. HAR 확보 후 위와 같은 형식으로 작성.
+      - key: TODO
+        uuid: "TODO"
+        question: "TODO"
+        type: text
+        source: TODO
+        required: true
