@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "survey-autofill"
+version = "0.1.0"
+description = "수업에서 받은 설문 응답을 왈라 폼에 대리 입력하는 도구"
+requires-python = ">=3.11"
+dependencies = [
+    "playwright==1.52.0",
+    "openpyxl==3.1.5",
+    "PyYAML==6.0.2",
+]
+
+[tool.setuptools]
+# 설치 가능한 패키지로 배포하지 않는다. pip install -e . 는 의존성 설치용.
+packages = []

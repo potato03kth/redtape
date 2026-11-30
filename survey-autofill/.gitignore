@@ -1,0 +1,12 @@
+# 응답자 데이터: 절대 git에 올리지 않는다
+입력자료/*.xlsx
+!입력자료/_template_*.xlsx
+입력자료/~$*
+log/
+evidence/
+
+# 파이썬
+.venv/
+__pycache__/
+*.egg-info/
+build/
