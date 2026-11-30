@@ -1,0 +1,111 @@
+import pytest
+from openpyxl import load_workbook
+
+from src import preprocess, synthetic
+
+from conftest import INFO, ROWS, write_xlsx
+
+
+def test_builds_complete_answers(work, cfg, form):
+    x = write_xlsx(form, work / "입력자료" / "a.xlsx", INFO, ROWS)
+    b = preprocess.build(x, cfg)
+    assert not b.synthetic
+    assert [r.row_id for r in b.respondents] == ["1", "2", "3"]
+    a1, a2, a3 = (r.answers for r in b.respondents)
+    # 공통값은 모두에게, 빈 리커트 칸은 기본값, 적힌 칸은 그 값
+    assert a1 == {"장소": "테스트 도서관", "지역": "⑤ 광주", "성별": "여자", "만족1": "매우 그렇다", "만족2": "매우 그렇다", "의견": None}
+    assert a2["만족1"] == "그렇다" and a2["만족2"] == "매우 그렇다" and a2["의견"] == "재밌어요"
+    assert a3["만족2"] == "보통이다"
+
+
+def _problems(path, cfg):
+    with pytest.raises(preprocess.ValidationFailed) as e:
+        preprocess.build(path, cfg)
+    return e.value.problems
+
+
+@pytest.mark.parametrize("rows, info, expect", [
+    ([["1", "여자 ", None, None, None]], INFO, "'성별' 값 '여자 '"),
+    ([["1", "여자", "그렇다 ", None, None]], INFO, "'만족1' 값"),
+    ([["1", None, None, None, None]], INFO, "필수 문항 '성별'"),
+    ([["1", "여자", None, None, None], ["1", "남자", None, None, None]], INFO, "중복"),
+    ([[None, "여자", None, None, None]], INFO, "row_id가 비어"),
+    ([["1", "여자", None, None, None]], {"장소": "x", "지역": "광주"}, "[수업정보] '지역' 값 '광주'"),
+    ([["1", "여자", None, None, None]], {"지역": "⑤ 광주"}, "[수업정보] 필수 문항 '장소'"),
+    ([], INFO, "응답자 행이 없습니다"),
+])
+def test_validation_catches(work, cfg, form, rows, info, expect):
+    x = write_xlsx(form, work / "입력자료" / "a.xlsx", info, rows)
+    probs = _problems(x, cfg)
+    assert any(expect in p for p in probs), probs
+
+
+def test_numeric_row_id_and_blank_rows(work, cfg, form):
+    x = write_xlsx(form, work / "입력자료" / "a.xlsx", INFO, [[1, "여자", None, None, None], [None] * 5, [2.0, "남자", None, None, None]])
+    assert [r.row_id for r in preprocess.build(x, cfg).respondents] == ["1", "2"]
+
+
+def test_unknown_header_is_rejected(work, cfg, form):
+    x = write_xlsx(form, work / "입력자료" / "a.xlsx", INFO, ROWS)
+    wb = load_workbook(x)
+    wb["참가자"]["C1"] = "만족 1"
+    wb.save(x)
+    probs = _problems(x, cfg)
+    assert any("config에 없는 머리글 '만족 1'" in p for p in probs)
+    assert any("머리글 '만족1' 열이 없습니다" in p for p in probs)
+
+
+def test_unknown_info_item_and_missing_form_kind(work, cfg, form):
+    x = write_xlsx(form, work / "입력자료" / "a.xlsx", INFO, ROWS)
+    wb = load_workbook(x)
+    wb["수업정보"].append(["장 소", "x"])
+    wb.save(x)
+    assert any("config에 없는 항목 '장 소'" in p for p in _problems(x, cfg))
+    wb["수업정보"]["A2"] = None
+    wb.save(x)
+    assert any("'폼종류' 항목이 없습니다" in p for p in _problems(x, cfg))
+
+
+# ------------------------------------------------------------ 합성 데이터 (디버깅 전용)
+
+@pytest.mark.parametrize("seed", range(8))
+def test_randomizer_output_passes_and_is_flagged(work, cfg, form, seed):
+    x = synthetic.randomize(form, work / "입력자료" / f"r{seed}.xlsx", n=15, seed=seed)
+    b = preprocess.build(x, cfg)
+    assert b.synthetic
+    assert len(b.respondents) == 15
+    assert all(r.row_id.startswith("합성-") for r in b.respondents)
+
+
+def test_randomizer_is_deterministic(work, form):
+    a = synthetic.randomize(form, work / "a.xlsx", n=10, seed=3)
+    b = synthetic.randomize(form, work / "b.xlsx", n=10, seed=3)
+    va = list(load_workbook(a)["참가자"].values)
+    vb = list(load_workbook(b)["참가자"].values)
+    assert va == vb
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_check_catches_every_humanized_mistake(work, cfg, form, seed):
+    src = synthetic.randomize(form, work / "r.xlsx", n=12, seed=seed)
+    bad = work / "bad.xlsx"
+    mistakes = synthetic.humanize(src, bad, form, seed=seed, count=5)
+    assert len(mistakes) == 5
+    probs = _problems(bad, cfg)
+    for m in mistakes:
+        where = f"[참가자 {m.row}행"
+        if m.key == "row_id":
+            assert any(where in p and "중복" in p for p in probs), (m, probs)
+        else:
+            assert any(where in p and f"'{m.key}'" in p for p in probs), (m, probs)
+
+
+def test_synthetic_rows_pasted_into_real_file_are_flagged(work, cfg, form):
+    x = write_xlsx(form, work / "입력자료" / "a.xlsx", INFO, ROWS + [["합성-1", "여자", None, None, None]])
+    assert preprocess.build(x, cfg).synthetic
+
+
+def test_humanize_refuses_real_files(work, form):
+    x = write_xlsx(form, work / "입력자료" / "a.xlsx", INFO, ROWS)
+    with pytest.raises(ValueError):
+        synthetic.humanize(x, work / "b.xlsx", form, seed=1)

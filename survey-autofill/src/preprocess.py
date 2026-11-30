@@ -17,6 +17,8 @@ SHEET_INFO = "수업정보"
 SHEET_PEOPLE = "참가자"
 FORM_KEY = "폼종류"
 ROW_ID = "row_id"
+SYNTHETIC_SHEET = "_합성데이터"  # 디버깅용 합성 파일 표시 (src/synthetic.py)
+SYNTHETIC_ROW_PREFIX = "합성-"
 
 
 class ValidationFailed(Exception):
@@ -37,6 +39,7 @@ class Batch:
     file: Path
     form: schema.Form
     respondents: list[Respondent]
+    synthetic: bool = False  # 디버깅용 합성 데이터면 True. 실제 폼에 제출할 수 없다.
 
 
 def _cell(v: Any) -> str | None:
@@ -72,6 +75,7 @@ def build(path: Path, cfg: schema.Config, *, need_ui: bool = False) -> Batch:
     form = schema.validate_form(cfg, read_form_name(path), need_ui=need_ui)
     wb = load_workbook(path, read_only=True, data_only=True)
     problems: list[str] = []
+    synthetic = SYNTHETIC_SHEET in wb.sheetnames
     try:
         if SHEET_PEOPLE not in wb.sheetnames:
             raise ValidationFailed([f"'{SHEET_PEOPLE}' 시트가 없습니다."])
@@ -155,7 +159,9 @@ def build(path: Path, cfg: schema.Config, *, need_ui: bool = False) -> Batch:
 
     if problems:
         raise ValidationFailed(problems)
-    return Batch(file=path, form=form, respondents=respondents)
+    # 합성 row_id가 실제 파일에 섞여 들어온 경우도 합성으로 본다
+    synthetic = synthetic or any(r.row_id.startswith(SYNTHETIC_ROW_PREFIX) for r in respondents)
+    return Batch(file=path, form=form, respondents=respondents, synthetic=synthetic)
 
 
 def _check_values(where: str, fields, answers: dict[str, str | None]) -> list[str]:
