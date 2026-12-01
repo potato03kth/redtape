@@ -11,7 +11,7 @@
   python main.py submit  <xlsx> [--headed]
 
 디버깅 전용 (실제 제출 불가):
-  python main.py debug-data <성인|아동> [--n 20] [--seed 1] [--humanize 5]
+  python main.py debug-data <성인|아동> [--n 20] [--seed 1] [--humanize 5] [--kinds 뒤 공백,row_id 중복]
 """
 
 from __future__ import annotations
@@ -192,7 +192,7 @@ def cmd_template(cfg: schema.Config, which: str | None) -> int:
     return 1 if failed else 0
 
 
-def cmd_debug_data(cfg: schema.Config, form_name: str, n: int, seed: int, humanize: int) -> int:
+def cmd_debug_data(cfg: schema.Config, form_name: str, n: int, seed: int, humanize: int, kinds: str | None) -> int:
     from src import synthetic
 
     try:
@@ -204,10 +204,15 @@ def cmd_debug_data(cfg: schema.Config, form_name: str, n: int, seed: int, humani
     log.info("합성 데이터(디버깅 전용, 제출 불가): %s", _rel(out))
     if humanize:
         bad = INPUT_DIR / f"_합성_{form_name}_s{seed}_실수{humanize}.xlsx"
-        mistakes = synthetic.humanize(out, bad, form, seed=seed, count=humanize)
+        try:
+            mistakes = synthetic.humanize(out, bad, form, seed=seed, count=humanize,
+                                          kinds=[k.strip() for k in kinds.split(",")] if kinds else None)
+        except ValueError as e:
+            log.error("%s", e)
+            return 1
         log.info("입력 실수 %d개를 넣은 파일: %s", len(mistakes), _rel(bad))
         for m in mistakes:
-            log.info("  %d행 %s: %s (%r)", m.row, m.key, m.kind, m.value)
+            log.info("  [%s %d행] %s: %s (%r)", m.sheet, m.row, m.key, m.kind, m.value)
     return 0
 
 
@@ -231,6 +236,8 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--n", type=int, default=20, help="합성 응답자 수")
     d.add_argument("--seed", type=int, default=1)
     d.add_argument("--humanize", type=int, default=0, metavar="K", help="입력 실수 K개를 넣은 파일도 함께 생성")
+    d.add_argument("--kinds", help="humanizer 실수 유형(쉼표로 구분). 생략 시 '머리글 오타'를 뺀 전부. "
+                                   "유형 목록: src/synthetic.py의 ALL_KINDS")
     args = ap.parse_args(argv)
 
     run_id = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -240,7 +247,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "template":
         return cmd_template(cfg, args.form)
     if args.cmd == "debug-data":
-        return cmd_debug_data(cfg, args.form, args.n, args.seed, args.humanize)
+        return cmd_debug_data(cfg, args.form, args.n, args.seed, args.humanize, args.kinds)
 
     app = App(cfg, run_id, headed=getattr(args, "headed", False))
     if args.cmd == "run":

@@ -85,19 +85,43 @@ def test_randomizer_is_deterministic(work, form):
     assert va == vb
 
 
+def _assert_caught(mistakes, probs):
+    for m in mistakes:
+        if m.kind == "머리글 오타":
+            ok = any(f"config에 없는 머리글 '{m.value}'" in p for p in probs)
+        elif m.sheet == "수업정보":
+            ok = any(p.startswith("[수업정보]") and f"'{m.key}'" in p for p in probs)
+        elif m.key == "row_id":
+            ok = any(f"[참가자 {m.row}행" in p and ("중복" in p or "비어" in p) for p in probs)
+        else:
+            ok = any(f"[참가자 {m.row}행" in p and f"'{m.key}'" in p for p in probs)
+        assert ok, (m, probs)
+
+
 @pytest.mark.parametrize("seed", range(12))
 def test_check_catches_every_humanized_mistake(work, cfg, form, seed):
     src = synthetic.randomize(form, work / "r.xlsx", n=12, seed=seed)
     bad = work / "bad.xlsx"
-    mistakes = synthetic.humanize(src, bad, form, seed=seed, count=5)
-    assert len(mistakes) == 5
-    probs = _problems(bad, cfg)
-    for m in mistakes:
-        where = f"[참가자 {m.row}행"
-        if m.key == "row_id":
-            assert any(where in p and "중복" in p for p in probs), (m, probs)
-        else:
-            assert any(where in p and f"'{m.key}'" in p for p in probs), (m, probs)
+    mistakes = synthetic.humanize(src, bad, form, seed=seed, count=8)
+    assert len(mistakes) == 8
+    _assert_caught(mistakes, _problems(bad, cfg))
+
+
+@pytest.mark.parametrize("kind", synthetic.ALL_KINDS)
+def test_each_mistake_kind_is_caught(work, cfg, form, kind):
+    src = synthetic.randomize(form, work / "r.xlsx", n=10, seed=5)
+    bad = work / "bad.xlsx"
+    mistakes = synthetic.humanize(src, bad, form, seed=5, count=2, kinds=[kind])
+    assert mistakes and all(m.kind == kind or m.kind.startswith(kind + ":") for m in mistakes)
+    _assert_caught(mistakes, _problems(bad, cfg))
+
+
+def test_humanize_rejects_bad_kinds(work, form):
+    src = synthetic.randomize(form, work / "r.xlsx", n=3, seed=1)
+    with pytest.raises(ValueError):
+        synthetic.humanize(src, work / "b.xlsx", form, seed=1, kinds=["없는 유형"])
+    with pytest.raises(ValueError):
+        synthetic.humanize(src, work / "b.xlsx", form, seed=1, kinds=["머리글 오타", "뒤 공백"])
 
 
 def test_synthetic_rows_pasted_into_real_file_are_flagged(work, cfg, form):

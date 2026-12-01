@@ -2,8 +2,8 @@
 
 - randomizer: config의 화이트리스트 안에서 무작위로 고른 가짜 응답자 엑셀을 만든다.
   브라우저 흐름(dry-run, 로컬 가짜 폼)과 템플릿·검증을 실전 데이터 없이 돌려 보는 용도.
-- humanizer: 사람이 엑셀에 낼 법한 입력 실수(앞뒤 공백, 번호 기호 빠뜨림, 필수칸 비움, row_id 중복 등)를
-  일부러 넣는다. check가 그 실수를 빠짐없이 잡는지 확인하는 용도.
+- humanizer: 사람이 엑셀에 낼 법한 입력 실수를 일부러 넣는다. check가 그 실수를 빠짐없이 잡는지 확인하는 용도.
+  유형은 ALL_KINDS 참고(공백·보이지 않는 문자·번호 기호·다른 문항 보기·숫자로 적기·필수칸·row_id·수업정보·머리글 등).
 
 합성 파일에는 숨김 시트 `_합성데이터`가 붙고 row_id가 `합성-`으로 시작한다.
 preprocess가 이 표시를 읽어 Batch.synthetic을 켜고, submit은 합성 데이터를 로컬 주소 외에는 제출하지 않는다.
@@ -67,66 +67,150 @@ def randomize(form: schema.Form, out: Path, *, n: int, seed: int) -> Path:
     return out
 
 
-def _variants(value: str) -> list[tuple[str, str]]:
-    """보기 문자열에 사람이 낼 법한 실수를 적용한 (종류, 값) 목록."""
-    out = [("뒤 공백", value + " "), ("앞 공백", " " + value)]
-    if value and value[0] in "①②③④⑤⑥⑦⑧⑨⑩":
-        out.append(("번호 기호 빠뜨림", value[1:].lstrip()))
-    if " " in value:
-        out.append(("띄어쓰기 빠뜨림", value.replace(" ", "")))
-    return out
+# ---------------------------------------------------------------- humanizer
+# 실수 유형. 값 변형은 보기 문자열 하나를 받아 틀린 값을 돌려준다(적용할 수 없으면 None).
+VALUE_KINDS: dict[str, "callable"] = {
+    "뒤 공백": lambda v: v + " ",
+    "앞 공백": lambda v: " " + v,
+    "전각 공백": lambda v: v.replace(" ", "\u3000", 1) if " " in v else v + "\u3000",
+    "NBSP 공백": lambda v: v.replace(" ", "\u00a0", 1) if " " in v else None,  # 웹에서 복사·붙여넣기
+    "보이지 않는 문자": lambda v: v[:1] + "\u200b" + v[1:],                     # 폭 없는 공백
+    "띄어쓰기 빠뜨림": lambda v: v.replace(" ", "") if " " in v else None,
+    "띄어쓰기 추가": lambda v: v[:1] + " " + v[1:] if len(v) > 1 and v[1] != " " else None,
+    "번호 기호 빠뜨림": lambda v: v[1:].lstrip() if v[:1] in CIRCLED else None,
+    "번호를 숫자로": lambda v: f"{CIRCLED.index(v[0]) + 1}{v[1:]}" if v[:1] in CIRCLED else None,
+    "끝에 마침표": lambda v: v + ".",
+    "줄바꿈 포함": lambda v: v.replace(" ", "\n", 1) if " " in v else v + "\n",
+}
+CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮"
+# 값 변형 외의 유형
+CELL_KINDS = ("다른 문항 보기", "보기 번호만 적음", "필수칸 비움")
+ROW_KINDS = ("row_id 중복", "row_id 비움")          # 행 전체가 검증에서 빠지므로 그 행에는 다른 실수를 넣지 않는다
+INFO_KINDS = ("공통값 변형", "공통값 비움")          # 수업정보 시트
+SOLO_KINDS = ("머리글 오타",)                       # 머리글이 틀리면 행 검증 전에 멈추므로 단독으로만 쓴다
+ALL_KINDS = (*VALUE_KINDS, *CELL_KINDS, *ROW_KINDS, *INFO_KINDS, *SOLO_KINDS)
+DEFAULT_KINDS = tuple(k for k in ALL_KINDS if k not in SOLO_KINDS)
 
 
-def humanize(src: Path, out: Path, form: schema.Form, *, seed: int, count: int = 5) -> list[Mistake]:
-    """합성 엑셀(src)에 입력 실수를 count개 넣어 out으로 저장하고, 넣은 실수 목록을 돌려준다."""
+def humanize(src: Path, out: Path, form: schema.Form, *, seed: int, count: int = 5,
+             kinds: tuple[str, ...] | list[str] | None = None) -> list[Mistake]:
+    """합성 엑셀(src)에 사람이 낼 법한 입력 실수를 count개 넣어 out으로 저장하고, 넣은 실수 목록을 돌려준다.
+
+    kinds로 유형을 고를 수 있다(기본: 머리글 오타를 뺀 전부). check가 돌려준 문제 목록에
+    각 Mistake의 (시트, 행, key)가 모두 나와야 한다.
+    """
+    kinds = tuple(kinds or DEFAULT_KINDS)
+    unknown = [k for k in kinds if k not in ALL_KINDS]
+    if unknown:
+        raise ValueError(f"모르는 실수 유형: {unknown}. 가능한 값: {', '.join(ALL_KINDS)}")
+    if any(k in SOLO_KINDS for k in kinds) and len(kinds) > 1:
+        raise ValueError("'머리글 오타'는 다른 유형과 섞지 않고 단독으로만 씁니다.")
+
     rng = random.Random(seed)
     wb = load_workbook(src)
     if MARKER_SHEET not in wb.sheetnames:
         raise ValueError("humanizer는 randomizer가 만든 합성 파일에만 씁니다.")
-    people = wb[SHEET_PEOPLE]
+    people, info = wb[SHEET_PEOPLE], wb[SHEET_INFO]
     header = [c.value for c in people[1]]
     rows = list(range(2, people.max_row + 1))
+    pcols = {j: form.field(h) for j, h in enumerate(header) if j}
     mistakes: list[Mistake] = []
-    used: set[tuple[int, str]] = set()
+    used: set[tuple[int, str]] = set()   # (행, key)
+    whole_rows: set[int] = set()         # row_id 실수가 들어간 행
+    info_used: set[str] = set()
 
-    choice_cols = [(j, form.field(h)) for j, h in enumerate(header) if j and form.field(h).type == "choice"]
-    required_cols = [(j, form.field(h)) for j, h in enumerate(header)
-                     if j and form.field(h).required and form.field(h).default is None]
-    kinds = ["보기 변형"] * 3 + (["필수칸 비움"] if required_cols else []) + (["row_id 중복"] if len(rows) > 1 else [])
+    if kinds == SOLO_KINDS:
+        j = rng.choice(list(pcols))
+        bad = VALUE_KINDS["띄어쓰기 추가"](header[j]) or header[j] + " "
+        people.cell(row=1, column=j + 1).value = bad
+        mistakes.append(Mistake(SHEET_PEOPLE, 1, header[j], "머리글 오타", bad))
+        count = 0
+
+    def value_of(r: int, j: int) -> str | None:
+        v = people.cell(row=r, column=j + 1).value
+        return str(v) if v is not None else pcols[j].default
 
     tries = 0
-    while len(mistakes) < count and tries < count * 50:
+    while len(mistakes) < count and tries < count * 100:
         tries += 1
         kind = rng.choice(kinds)
+
+        # 값 변형은 참가자 칸뿐 아니라 수업정보 공통값에도 생긴다
+        on_info = kind in INFO_KINDS or (kind in VALUE_KINDS and rng.random() < 0.3)
+        if on_info:
+            cells = [row for row in info.iter_rows(min_row=3) if row[0].value not in info_used]
+            if not cells:
+                continue
+            row = rng.choice(cells)
+            f = form.field(str(row[0].value))
+            if kind == "공통값 비움":
+                if not f.required:
+                    continue
+                bad = None
+            else:
+                if f.type != "choice":
+                    continue
+                sub = kind if kind in VALUE_KINDS else rng.choice(list(VALUE_KINDS))
+                bad = VALUE_KINDS[sub](str(row[1].value))
+                if bad is None or bad in f.options:
+                    continue
+                if kind not in VALUE_KINDS:
+                    kind = f"공통값 변형: {sub}"
+            row[1].value = bad
+            info_used.add(f.key)
+            mistakes.append(Mistake(SHEET_INFO, row[0].row, f.key, kind, bad))
+            continue
+
         r = rng.choice(rows)
-        if kind == "row_id 중복":
-            # 중복 행은 검증에서 통째로 빠지므로, 다른 실수가 들어간 행과 겹치지 않게 한다
+        if r in whole_rows:
+            continue
+
+        if kind in ROW_KINDS:
             if r == rows[0] or any(u[0] == r for u in used):
                 continue
-            dup = people.cell(row=rows[0], column=1).value
-            people.cell(row=r, column=1).value = dup
-            used.add((r, "row_id"))
-            mistakes.append(Mistake(SHEET_PEOPLE, r, "row_id", kind, dup))
+            if kind == "row_id 중복":
+                bad = people.cell(row=rows[0], column=1).value
+            else:
+                bad = None
+            people.cell(row=r, column=1).value = bad
+            whole_rows.add(r)
+            mistakes.append(Mistake(SHEET_PEOPLE, r, "row_id", kind, bad))
             continue
-        cols = choice_cols if kind == "보기 변형" else required_cols
-        if not cols:
-            continue
-        j, f = rng.choice(cols)
-        if (r, f.key) in used or (r, "row_id") in used:
+
+        j = rng.choice(list(pcols))
+        f = pcols[j]
+        if (r, f.key) in used:
             continue
         cell = people.cell(row=r, column=j + 1)
+
         if kind == "필수칸 비움":
-            cell.value = None
-            mistakes.append(Mistake(SHEET_PEOPLE, r, f.key, kind, None))
-        else:
-            base = cell.value if cell.value is not None else f.default
+            if not f.required or f.default is not None:
+                continue  # 기본값 있는 칸은 비워도 정상
+            bad = None
+        elif f.type != "choice":
+            continue
+        elif kind == "다른 문항 보기":
+            others = [o for g in form.fields if g.type == "choice" and g.key != f.key
+                      for o in g.options if o not in f.options]
+            if not others:
+                continue
+            bad = rng.choice(others)
+        elif kind == "보기 번호만 적음":
+            base = value_of(r, j)
             if base is None:
                 continue
-            sub, bad = rng.choice(_variants(str(base)))
-            cell.value = bad
-            mistakes.append(Mistake(SHEET_PEOPLE, r, f.key, f"{kind}: {sub}", bad))
+            bad = f.options.index(base) + 1  # 엑셀에 숫자로 들어간다
+        else:
+            base = value_of(r, j)
+            if base is None:
+                continue
+            bad = VALUE_KINDS[kind](base)
+            if bad is None or bad in f.options:
+                continue
+        cell.value = bad
         used.add((r, f.key))
+        mistakes.append(Mistake(SHEET_PEOPLE, r, f.key, kind, None if bad is None else str(bad)))
 
-    wb[MARKER_SHEET]["A3"] = f"humanizer seed={seed}: " + "; ".join(f"{m.row}행 {m.key} {m.kind}" for m in mistakes)
+    wb[MARKER_SHEET]["A3"] = f"humanizer seed={seed}: " + "; ".join(f"{m.sheet} {m.row}행 {m.key} {m.kind}" for m in mistakes)
     wb.save(out)
     return mistakes
