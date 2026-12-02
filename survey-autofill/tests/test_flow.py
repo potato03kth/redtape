@@ -9,9 +9,9 @@ from src import ledger as L
 from conftest import INFO, NAME_TO_KEY, ROWS, write_xlsx
 
 EXPECTED = [  # ROWS를 완성 답안으로 펼친 것
-    {"장소": "테스트 도서관", "지역": "⑤ 광주", "성별": "여자", "만족1": "매우 그렇다", "만족2": "매우 그렇다", "의견": None},
-    {"장소": "테스트 도서관", "지역": "⑤ 광주", "성별": "남자", "만족1": "그렇다", "만족2": "매우 그렇다", "의견": "재밌어요"},
-    {"장소": "테스트 도서관", "지역": "⑤ 광주", "성별": "여자", "만족1": "매우 그렇다", "만족2": "보통이다", "의견": None},
+    {"장소": "테스트 도서관", "지역": "⑤ 광주", "시설유형": "② 도서관", "수업": "(나)전기", "성별": "여자", "만족1": "매우 그렇다", "만족2": "매우 그렇다", "의견": None},
+    {"장소": "테스트 도서관", "지역": "⑤ 광주", "시설유형": "② 도서관", "수업": "(나)전기", "성별": "남자", "만족1": "그렇다", "만족2": "매우 그렇다", "의견": "재밌어요"},
+    {"장소": "테스트 도서관", "지역": "⑤ 광주", "시설유형": "② 도서관", "수업": "(나)전기", "성별": "여자", "만족1": "매우 그렇다", "만족2": "보통이다", "의견": None},
 ]
 
 
@@ -90,12 +90,27 @@ def test_check_failure_stops_before_browser(cli, cfg_path, work, form, mock):
     assert mock._n == 0 and mock.submissions == []
 
 
-def test_drift_stops_whole_run(cli, cfg_path, xlsx, mock, work):
-    mock.drift = True
+@pytest.mark.parametrize("drift, says", [
+    ("option", "문항 '만족2': 보기가 다릅니다. 화면에만 있음: ['전혀 그렇지 않다'], config에만 있음: ['그렇지 않다']"),
+    ("order", "문항 '만족2': 보기가 다릅니다. 순서나 개수가 다릅니다"),
+    ("question", "문항 '만족1': 질문 문구가 다릅니다"),
+    ("required", "문항 '의견': 필수 여부가 다릅니다. 화면: 필수, config: 선택"),
+    ("custom", "문항 '시설유형': 직접입력 칸이 화면에 없고"),
+    ("missing", "문항 '성별'(uuid u-sex)이(가) 화면에 0개입니다"),
+])
+def test_drift_stops_whole_run(cli, cfg_path, xlsx, mock, work, drift, says):
+    mock.drift = drift
     r = cli(cfg_path, "run", xlsx, input="제출\n")
     assert r.returncode == 1
-    assert "drift" in r.stdout and "보기 '그렇지 않다'" in r.stdout
+    assert "화면이 config.yaml과 다릅니다(drift)" in r.stdout and says in r.stdout
     assert mock.submissions == [] and _ledger(work) == []
+
+
+def test_click_that_does_not_select_stops_before_submit(cli, cfg_path, xlsx, mock, work):
+    mock.drift = "dead"
+    r = cli(cfg_path, "run", xlsx, input="제출\n")
+    assert r.returncode == 1 and "클릭 후 선택된 보기가 []입니다" in r.stdout
+    assert mock._n == 0 and mock.submissions == [] and _ledger(work) == []
 
 
 @pytest.mark.parametrize("mode", ["server_error", "no_success", "error_redirect", "no_id"])

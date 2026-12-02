@@ -21,6 +21,11 @@ TEST_FIELDS = [
      "known_values": ["테스트 도서관", "지실마을 키움 작은도서관", "고실마을 작은도서관", "새솔마을 어린이 도서관"]},
     {"key": "지역", "uuid": "u-region", "question": "지역을 골라 주세요", "type": "choice",
      "options": ["① 서울", "⑤ 광주", "⑥ 대구"], "source": "수업정보", "required": True},
+    {"key": "시설유형", "uuid": "u-kind", "question": "시설 유형을 골라 주세요", "type": "choice",
+     "options": ["① 아파트", "② 도서관"], "custom_input": True, "source": "수업정보", "required": True},
+    # 질문의 {프로그램명}은 local 값으로 채워진다
+    {"key": "수업", "uuid": "u-prog", "question": "{프로그램명}에서 참여한 수업을 골라 주세요", "type": "checkbox",
+     "options": ["(가)풍선", "(나)전기", "(다)슬라임"], "source": "수업정보", "required": True},
     {"key": "성별", "uuid": "u-sex", "question": "성별은?", "type": "choice", "options": ["남자", "여자"],
      "source": "참가자", "required": True},
     {"key": "만족1", "uuid": "u-s1", "question": "수업이 재미있었다", "type": "choice",
@@ -30,7 +35,7 @@ TEST_FIELDS = [
     {"key": "의견", "uuid": "u-memo", "question": "하고 싶은 말", "type": "text", "source": "참가자", "required": False},
 ]
 # 가짜 폼 input name ↔ 문항 key
-NAME_TO_KEY = {"place": "장소", "region": "지역", "sex": "성별", "s1": "만족1", "s2": "만족2", "memo": "의견"}
+NAME_TO_KEY = {"place": "장소", "region": "지역", "kind": "시설유형", "prog": "수업", "sex": "성별", "s1": "만족1", "s2": "만족2", "memo": "의견"}
 
 
 def make_config(path: Path, base_url: str) -> Path:
@@ -41,10 +46,12 @@ def make_config(path: Path, base_url: str) -> Path:
             "chromium_executable": os.environ.get("PW_CHROMIUM_EXECUTABLE") or None,
         },
         "ui": {"next_button": "다음 →", "submit_button": "제출하기"},
-        "forms": {"성인": {"form_id": FORM_ID, "pages": [["장소", "지역", "성별"], ["만족1", "만족2", "의견"]],
+        "forms": {"성인": {"form_id": FORM_ID, "pages": [["장소", "지역", "시설유형", "수업", "성별"], ["만족1", "만족2", "의견"]],
                            "fields": TEST_FIELDS}},
     }
     path.write_text(yaml.safe_dump(cfg, allow_unicode=True), encoding="utf-8")
+    # config 옆의 local.yaml: 문항의 {프로그램명}을 채우는 로컬 값
+    (path.parent / "local.yaml").write_text('프로그램명: "테스트 프로그램"\n', encoding="utf-8")
     return path
 
 
@@ -111,7 +118,7 @@ def write_xlsx(form, path: Path, info: dict, rows: list[list]) -> Path:
     return path
 
 
-INFO = {"장소": "테스트 도서관", "지역": "⑤ 광주"}
+INFO = {"장소": "테스트 도서관", "지역": "⑤ 광주", "시설유형": "② 도서관", "수업": "(나)전기"}
 # row_id, 성별, 만족1, 만족2, 의견  (빈칸 = 기본값 / 미응답)
 ROWS = [
     ["1", "여자", None, None, None],

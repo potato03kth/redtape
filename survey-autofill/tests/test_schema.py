@@ -8,13 +8,42 @@ from src import schema
 from conftest import ROOT
 
 
-def test_committed_config_refuses_until_filled():
-    """저장소의 config.yaml은 실제 스키마를 채우기 전까지 실행을 거부해야 한다."""
-    cfg = schema.load(ROOT / "config.yaml")
-    for name in cfg.forms:
-        with pytest.raises(schema.SchemaError) as e:
-            schema.validate_form(cfg, name, need_ui=True)
-        assert "TODO" in e.value.problems[0]
+def test_committed_adult_form_refuses_until_filled():
+    """저장소 config.yaml의 성인 폼은 실제 스키마를 채우기 전까지 실행을 거부해야 한다."""
+    cfg = schema.load(ROOT / "config.yaml", local_values={"프로그램명": "테스트 프로그램"})
+    with pytest.raises(schema.SchemaError) as e:
+        schema.validate_form(cfg, "성인", need_ui=True)
+    assert "TODO" in e.value.problems[0]
+
+
+def test_committed_child_form_is_complete():
+    """저장소 config.yaml의 아동 폼(HAR에서 옮긴 것)은 로컬 값만 있으면 그대로 실행 가능해야 한다."""
+    cfg = schema.load(ROOT / "config.yaml", local_values={"프로그램명": "테스트 프로그램"})
+    form = schema.validate_form(cfg, "아동", need_ui=True)
+    assert len(form.fields) == 27 and len(form.pages) == 1
+    assert len({f.uuid for f in form.fields}) == 27
+    assert form.field("프로그램").type == "checkbox"
+    assert form.field("시설유형").custom_input
+    assert form.field("지역").options[-1] == " 제주"  # 폼 원문 그대로(앞 공백 포함)
+    assert form.field("만족").question == "테스트 프로그램에 만족했나요?"
+
+
+def test_committed_config_has_no_program_name_and_needs_local_value():
+    """프로그램명은 저장소에 적지 않는다. local 값이 없으면 무엇을 적어야 하는지 알려 주고 거부한다."""
+    cfg = schema.load(ROOT / "config.yaml", local_values={})
+    with pytest.raises(schema.SchemaError) as e:
+        schema.validate_form(cfg, "아동", need_ui=False)
+    msg = "\n".join(e.value.problems)
+    assert "프로그램명" in msg and "local.yaml" in msg
+
+
+def test_placeholder_is_filled_from_local_yaml(offline_cfg_path):
+    form = schema.validate_form(schema.load(offline_cfg_path), "성인", need_ui=True)
+    assert form.field("수업").question == "테스트 프로그램에서 참여한 수업을 골라 주세요"
+    (offline_cfg_path.parent / "local.yaml").unlink()
+    with pytest.raises(schema.SchemaError) as e:
+        schema.validate_form(schema.load(offline_cfg_path), "성인", need_ui=True)
+    assert "프로그램명" in "\n".join(e.value.problems)
 
 
 def test_todo_anywhere_is_refused(offline_cfg_path):
@@ -24,7 +53,7 @@ def test_todo_anywhere_is_refused(offline_cfg_path):
 
 
 def test_test_config_is_valid(form):
-    assert [f.key for f in form.fields][:3] == ["장소", "지역", "성별"]
+    assert [f.key for f in form.fields][:3] == ["장소", "지역", "시설유형"]
 
 
 def _broken(offline_cfg_path, mutate):

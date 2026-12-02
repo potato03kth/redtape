@@ -45,63 +45,84 @@ def refuse_reason(batch: Batch, cfg: Config) -> str | None:
 
 
 # ---------------------------------------------------------------- 화면 탐색
-# 왈라 폼의 실제 DOM을 아직 보지 못했다. 그래서 "질문 문구가 정확히 일치하는 요소 → 입력 요소를 품은
-# 가장 가까운 조상"을 문항 컨테이너로 본다. 첫 dry-run에서 맞지 않으면 이 함수만 고친다.
+# 왈라 폼의 실제 화면 구조 (2026-12-02, 아동 폼 HAR을 오프라인으로 재현해 확인):
+#   문항      <div id="field_container_{uuid}"> 안에 <h3>질문</h3>, 필수면 "* 필수 입력" 문구
+#   주관식    그 안의 <input type="text"> 또는 <textarea>
+#   객관식    <label>보기<button role="radio" aria-checked></label>
+#   체크박스  <label><span>보기</span><button role="checkbox" aria-checked></label>
+#   직접입력  객관식 문항 안에 <input type="text">가 하나 더 있다 (이 도구는 쓰지 않는다)
 
-def _question_container(page: Page, f: Field) -> Locator:
-    q = page.get_by_text(f.question, exact=True)
-    n = q.count()
-    if n != 1:
-        raise Stop(f"문항 '{f.key}'의 질문 문구가 화면에 {n}번 보입니다 (1번이어야 함): {f.question!r}")
-    c = q.locator(
-        "xpath=ancestor::*[.//input or .//textarea or .//*[@role='radio'] or .//*[@role='checkbox']][1]"
-    )
+REQUIRED_MARK = "* 필수 입력"
+
+
+def _norm(text: str | None) -> str:
+    return " ".join((text or "").split())
+
+
+def _container(page: Page, f: Field) -> Locator:
+    c = page.locator(f'[id="field_container_{f.uuid}"]')
     if c.count() != 1:
-        raise Stop(f"문항 '{f.key}'의 입력 영역을 찾지 못했습니다.")
+        raise Stop(f"문항 '{f.key}'(uuid {f.uuid})이(가) 화면에 {c.count()}개입니다 (1개여야 함).")
     return c
 
 
 def _text_input(c: Locator, f: Field) -> Locator:
-    box = c.locator("textarea, input[type='text'], input:not([type])")
+    box = c.locator("textarea, input[type='text']")
     if box.count() != 1:
         raise Stop(f"문항 '{f.key}'(주관식)의 입력칸이 {box.count()}개입니다 (1개여야 함).")
     return box
 
 
-def _choice_inputs(c: Locator) -> Locator:
-    return c.locator("input[type='radio'], input[type='checkbox'], [role='radio'], [role='checkbox']")
+def _choices(c: Locator, f: Field) -> tuple[Locator, list[str]]:
+    """보기 버튼들과, 화면에 적힌 보기 문구(버튼과 같은 순서)."""
+    buttons = c.locator("[role='checkbox']" if f.type == "checkbox" else "[role='radio']")
+    return buttons, buttons.evaluate_all("els => els.map(e => e.closest('label')?.textContent ?? '')")
 
 
 def _button(page: Page, text: str) -> Locator:
     b = page.get_by_role("button", name=text, exact=True)
     if b.count() != 1:
-        raise Stop(f"'{text}' 버튼이 화면에 {b.count()}개입니다 (1개여야 함).")
+        # 버튼 문구가 config와 다를 때 바로 고칠 수 있게, 지금 화면에 보이는 버튼을 알려 준다
+        seen = [t.strip() for t in page.get_by_role("button").all_inner_texts() if t.strip()]
+        raise Stop(f"'{text}' 버튼이 화면에 {b.count()}개입니다 (1개여야 함). 화면에 보이는 버튼: {seen}")
     return b
 
 
 # ---------------------------------------------------------------- drift 검사
 
+def _drift_problems(c: Locator, f: Field) -> list[str]:
+    out: list[str] = []
+    seen_q = [_norm(t) for t in c.locator("h3").all_text_contents()]
+    if seen_q != [_norm(f.question)]:
+        out.append(f"질문 문구가 다릅니다. 화면: {seen_q}, config: {f.question!r}")
+    required = c.get_by_text(REQUIRED_MARK, exact=True).count() > 0
+    if required != f.required:
+        out.append(f"필수 여부가 다릅니다. 화면: {'필수' if required else '선택'}, config: {'필수' if f.required else '선택'}")
+    if f.type == "text":
+        try:
+            _text_input(c, f)
+        except Stop as e:
+            out.append(str(e))
+        return out
+    _, seen = _choices(c, f)
+    if seen != f.options:
+        only_screen = [o for o in seen if o not in f.options]
+        only_config = [o for o in f.options if o not in seen]
+        detail = f"화면에만 있음: {only_screen}, config에만 있음: {only_config}" if only_screen or only_config else "순서나 개수가 다릅니다"
+        out.append(f"보기가 다릅니다. {detail}")
+    custom = c.locator("input[type='text']").count() > 0
+    if custom != f.custom_input:
+        out.append(f"직접입력 칸이 화면에 {'있고' if custom else '없고'}, config의 custom_input은 {f.custom_input}입니다.")
+    return out
+
+
 def _drift_check(page: Page, fields: list[Field]) -> None:
     problems: list[str] = []
     for f in fields:
         try:
-            c = _question_container(page, f)
+            problems += [f"문항 '{f.key}': {p}" for p in _drift_problems(_container(page, f), f)]
         except Stop as e:
             problems.append(str(e))
-            continue
-        if f.type == "text":
-            try:
-                _text_input(c, f)
-            except Stop as e:
-                problems.append(str(e))
-            continue
-        for o in f.options:
-            n = c.get_by_text(o, exact=True).count()
-            if n != 1:
-                problems.append(f"문항 '{f.key}': 보기 {o!r}이(가) 화면에 {n}번 보입니다 (1번이어야 함).")
-        n_inputs = _choice_inputs(c).count()
-        if n_inputs and n_inputs != len(f.options):
-            problems.append(f"문항 '{f.key}': 화면 보기 수 {n_inputs}개, config 보기 수 {len(f.options)}개.")
     if problems:
         raise Stop("화면이 config.yaml과 다릅니다(drift). 재단이 폼을 바꿨을 수 있습니다:\n  - " + "\n  - ".join(problems))
 
@@ -111,28 +132,27 @@ def _drift_check(page: Page, fields: list[Field]) -> None:
 def _fill(page: Page, f: Field, value: str | None) -> None:
     if value is None:
         return  # 선택 문항 미응답: 건드리지 않는다
-    c = _question_container(page, f)
+    c = _container(page, f)
     if f.type == "text":
         box = _text_input(c, f)
         box.fill(value)
         if box.input_value() != value:
             raise Stop(f"문항 '{f.key}': 입력한 값이 화면에 그대로 들어가지 않았습니다.")
         return
-    opt = c.get_by_text(value, exact=True)
-    if opt.count() != 1:
-        raise Stop(f"문항 '{f.key}': 보기 {value!r}와 정확히 일치하는 항목이 화면에 {opt.count()}개입니다.")
-    opt.click()
-    inputs = _choice_inputs(c)
-    if inputs.count():
-        checked = c.locator("input:checked, [aria-checked='true']").count()
-        if checked != 1:
-            raise Stop(f"문항 '{f.key}': 클릭 후 선택된 보기가 {checked}개입니다 (1개여야 함).")
+    buttons, seen = _choices(c, f)
+    if seen.count(value) != 1:
+        raise Stop(f"문항 '{f.key}': 보기 {value!r}와 정확히 일치하는 항목이 화면에 {seen.count(value)}개입니다.")
+    want = seen.index(value)
+    buttons.nth(want).click()
+    checked = [i for i, b in enumerate(buttons.all()) if b.get_attribute("aria-checked") == "true"]
+    if checked != [want]:
+        raise Stop(f"문항 '{f.key}': 클릭 후 선택된 보기가 {[seen[i] for i in checked]}입니다 ({value!r} 하나여야 함).")
 
 
 def _fill_all_pages(page: Page, form: Form, r: Respondent, cfg: Config, shots: Path, drift: bool) -> None:
     for i, keys in enumerate(form.pages, start=1):
         fields = [form.field(k) for k in keys]
-        page.get_by_text(fields[0].question, exact=True).wait_for(state="visible")
+        page.locator(f'[id="field_container_{fields[0].uuid}"]').wait_for(state="visible")
         if drift:
             _drift_check(page, fields)
             log.info("  drift 검사 통과: %d페이지", i)
@@ -227,6 +247,7 @@ def run(batch: Batch, cfg: Config, *, dry_run: bool, ledger: L.Ledger, evidence_
             for n, r in enumerate(todo, start=1):
                 log.info("[%d/%d] row_id %s", n, len(todo), r.row_id)
                 # 행마다 새 컨텍스트: 폼의 "브라우저에 저장" 임시저장이 다음 사람에게 새지 않게
+                # locale은 ko-KR 고정: 화면 문구가 브라우저 언어를 따라 바뀐다(영어면 "Submit response", "* Required")
                 context = browser.new_context(viewport=cfg.run.get("viewport"), locale="ko-KR")
                 context.set_default_timeout(timeout)
                 page = context.new_page()
