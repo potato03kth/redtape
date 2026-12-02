@@ -21,12 +21,27 @@ from .schema import Config, Field, Form
 log = logging.getLogger("survey-autofill")
 
 
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}  # 합성 데이터를 제출해도 되는 곳(로컬 가짜 폼)
+
+
 class Stop(Exception):
     """전체 정지. 메시지는 사람이 읽을 원인."""
 
 
 def _safe(name: str) -> str:
     return re.sub(r"[^\w.-]", "_", name)
+
+
+def evidence_dir(root: Path, xlsx: Path, *, dry_run: bool) -> Path:
+    return root / _safe(xlsx.stem) / ("dry-run" if dry_run else "submit")
+
+
+def refuse_reason(batch: Batch, cfg: Config) -> str | None:
+    """이 묶음을 제출하면 안 되는 이유. 합성 데이터는 로컬 가짜 폼에만 제출할 수 있다."""
+    host = urlparse(cfg.run["base_url"]).hostname or ""
+    if batch.synthetic and host not in LOCAL_HOSTS:
+        return f"{batch.file.name}은(는) 디버깅용 합성 데이터입니다. 실제 폼({host})에는 제출하지 않습니다."
+    return None
 
 
 # ---------------------------------------------------------------- 화면 탐색
@@ -166,6 +181,8 @@ def _json_response_id(resp) -> str | None:
 def run(batch: Batch, cfg: Config, *, dry_run: bool, ledger: L.Ledger, evidence_root: Path, headed: bool) -> None:
     form = batch.form
     file_name = batch.file.name
+    if not dry_run and (reason := refuse_reason(batch, cfg)):
+        raise Stop(reason)
     state = ledger.last_state(file_name)
 
     if not dry_run:
@@ -190,11 +207,10 @@ def run(batch: Batch, cfg: Config, *, dry_run: bool, ledger: L.Ledger, evidence_
         log.info("처리할 행이 없습니다.")
         return
 
-    shots = evidence_root / _safe(batch.file.stem) / ("dry-run" if dry_run else "submit")
+    shots = evidence_dir(evidence_root, batch.file, dry_run=dry_run)
     shots.mkdir(parents=True, exist_ok=True)
     url = f"{cfg.run['base_url'].rstrip('/')}/v/{form.form_id}"
     submit_path = f"/api/response/{form.form_id}/submit"
-    id_path = f"/api/response/{form.form_id}/responseId"
     timeout = int(cfg.run.get("timeout_ms", 20000))
     submit_timeout = int(cfg.run.get("submit_timeout_ms", 30000))
     headless = bool(cfg.run.get("headless", True)) and not headed
@@ -224,10 +240,6 @@ def run(batch: Batch, cfg: Config, *, dry_run: bool, ledger: L.Ledger, evidence_
                         log.info("  dry-run: 제출 직전까지 완료")
                         continue
 
-                    # 사이트 JS가 제출 직전에 받는 GET …/responseId 응답도 지켜본다(제출 응답 본문을 못 읽을 때 대비).
-                    id_responses: list = []
-                    page.on("response", lambda resp: id_responses.append(resp)
-                            if resp.request.method == "GET" and urlparse(resp.url).path.endswith(id_path) else None)
                     ledger.append(file_name, r.row_id, L.SUBMITTING)
                     with page.expect_response(
                         lambda resp: resp.request.method == "POST" and urlparse(resp.url).path.endswith(submit_path),
@@ -236,11 +248,18 @@ def run(batch: Batch, cfg: Config, *, dry_run: bool, ledger: L.Ledger, evidence_
                         clicked = True
                         submit_btn.click()
                     resp = resp_info.value
+                    if resp.status != 200:
+                        # 실패 응답의 본문은 읽지 않는다. 화면이 넘어가는 중에 본문을 읽으면 Playwright가 멈출 수 있다.
+                        raise Stop(f"제출 응답이 성공이 아닙니다: status={resp.status}")
                     response_id, id_source = _json_response_id(resp), "submit 응답"
-                    if not response_id and id_responses:
-                        response_id, id_source = _json_response_id(id_responses[-1]), "responseId 발급 응답"
-                    if resp.status != 200 or not response_id:
-                        raise Stop(f"제출 응답이 성공이 아닙니다: status={resp.status}, responseId={response_id!r}")
+                    if not response_id:
+                        # 페이지가 보낸 제출 요청 본문. 이미 브라우저가 보낸 값이라 페이지 이동과 경쟁하지 않는다.
+                        try:
+                            response_id, id_source = _find_response_id(resp.request.post_data_json), "submit 요청"
+                        except Exception:
+                            pass
+                    if not response_id:
+                        raise Stop("제출 응답은 200이지만 responseId를 확인하지 못했습니다.")
                     page.wait_for_url(re.compile(rf"/success/{re.escape(form.form_id)}"), timeout=submit_timeout)
                     page.screenshot(path=str(shots / f"{_safe(r.row_id)}_success.png"), full_page=True)
                     ledger.append(file_name, r.row_id, L.SUCCESS, response_id=response_id, response_id_source=id_source)

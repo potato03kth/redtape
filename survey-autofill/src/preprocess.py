@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import difflib
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -17,6 +19,8 @@ SHEET_INFO = "수업정보"
 SHEET_PEOPLE = "참가자"
 FORM_KEY = "폼종류"
 ROW_ID = "row_id"
+SYNTHETIC_SHEET = "_합성데이터"  # 디버깅용 합성 파일 표시 (src/synthetic.py)
+SYNTHETIC_ROW_PREFIX = "합성-"
 
 
 class ValidationFailed(Exception):
@@ -37,6 +41,7 @@ class Batch:
     file: Path
     form: schema.Form
     respondents: list[Respondent]
+    synthetic: bool = False  # 디버깅용 합성 데이터면 True. 실제 폼에 제출할 수 없다.
 
 
 def _cell(v: Any) -> str | None:
@@ -72,6 +77,7 @@ def build(path: Path, cfg: schema.Config, *, need_ui: bool = False) -> Batch:
     form = schema.validate_form(cfg, read_form_name(path), need_ui=need_ui)
     wb = load_workbook(path, read_only=True, data_only=True)
     problems: list[str] = []
+    synthetic = SYNTHETIC_SHEET in wb.sheetnames
     try:
         if SHEET_PEOPLE not in wb.sheetnames:
             raise ValidationFailed([f"'{SHEET_PEOPLE}' 시트가 없습니다."])
@@ -155,7 +161,9 @@ def build(path: Path, cfg: schema.Config, *, need_ui: bool = False) -> Batch:
 
     if problems:
         raise ValidationFailed(problems)
-    return Batch(file=path, form=form, respondents=respondents)
+    # 합성 row_id가 실제 파일에 섞여 들어온 경우도 합성으로 본다
+    synthetic = synthetic or any(r.row_id.startswith(SYNTHETIC_ROW_PREFIX) for r in respondents)
+    return Batch(file=path, form=form, respondents=respondents, synthetic=synthetic)
 
 
 def _check_values(where: str, fields, answers: dict[str, str | None]) -> list[str]:
@@ -166,6 +174,29 @@ def _check_values(where: str, fields, answers: dict[str, str | None]) -> list[st
             if f.required:
                 out.append(f"{where} 필수 문항 '{f.key}'이(가) 비어 있습니다.")
             continue
-        if f.type == "choice" and v not in f.options:
-            out.append(f"{where} '{f.key}' 값 '{v}'이(가) 보기와 정확히 일치하지 않습니다.")
+        if f.allowed and v not in f.allowed:
+            what = "보기" if f.type == "choice" else "허용 목록(known_values)"
+            hint = suggest(v, f.allowed)
+            out.append(f"{where} '{f.key}' 값 {v!r}이(가) {what}과 정확히 일치하지 않습니다."
+                       + (f" 비슷한 값: {hint!r}" if hint else ""))
     return out
+
+
+_INVISIBLE = re.compile(r"[\s\u200b\u200c\u200d\ufeff]+")
+
+
+def _loose(s: str) -> str:
+    """제안용 느슨한 비교 키: 모든 공백·보이지 않는 문자, '작은', 끝 마침표를 지운다. 검증에는 쓰지 않는다."""
+    return _INVISIBLE.sub("", s).replace("작은", "").rstrip(".")
+
+
+def suggest(value: str, allowed: list[str]) -> str | None:
+    """틀린 값에 가장 가까운 허용 값. 사람에게 보여 주는 힌트일 뿐, 자동으로 고치지 않는다."""
+    key = _loose(value)
+    same = [a for a in allowed if _loose(a) == key]
+    if len(same) == 1:
+        return same[0]
+    close = difflib.get_close_matches(key, [_loose(a) for a in allowed], n=1, cutoff=0.6)
+    if close:
+        return next(a for a in allowed if _loose(a) == close[0])
+    return None

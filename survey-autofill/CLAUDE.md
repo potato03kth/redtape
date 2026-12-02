@@ -9,9 +9,20 @@
 2. **사이트의 정상 흐름을 그대로 탄다.** API 직접 호출·토큰 재현·analytics 이벤트 조작 금지.
    Playwright로 실제 폼 화면을 사람처럼 채우고 제출 버튼을 누른다.
 3. **응답자 데이터는 git에 올리지 않는다.** (`.gitignore` 참고)
-4. **실제로 받은 응답만 입력한다.** 응답자나 답을 생성·추정·보간·무작위화하는 기능은 만들지 않는다.
+4. **실제 폼에는 실제로 받은 응답만 입력한다.** 답을 생성·추정·보간해서 제출하지 않는다.
    리커트 기본값은 "예외만 손 들기" 수집 방식을 그대로 옮긴 것일 뿐이다.
    (현장에서 전원에게 "아니면 손 드세요"로 받은 응답 = 손 안 든 사람은 기본값)
+   디버깅용 합성 데이터(randomizer, humanizer)는 표시가 붙고, 로컬 가짜 폼 외에는 제출되지 않는다.
+   이 차단을 풀거나 우회하는 코드를 넣지 않는다.
+
+## 사용자 레이어
+
+| 누가 | 무엇을 만지나 |
+|---|---|
+| 일반 사용자(대리 입력자) | **엑셀 하나.** `python main.py run <xlsx>` 한 줄로 끝까지 간다. `status`로 진행 상황을 본다. |
+| 고급 사용자 | 엑셀 생성 규약(`config.yaml`, `template`), 단계별 명령(`check`/`dry-run`/`submit`), 디버깅용 합성 데이터(`debug-data`, 설정은 `debug.yaml`). 거기까지다. |
+
+편집할 수 있는 것은 코드가 아니라 설정 파일(편집 레이어)에 둔다. 폼이 바뀌면 `config.yaml`, 디버깅 강도를 바꾸려면 `debug.yaml`만 고친다.
 
 ## 구조와 각 요소의 이유
 
@@ -20,19 +31,25 @@ survey-autofill/
 ├── CLAUDE.md          # 이 파일
 ├── pyproject.toml
 ├── config.yaml
+├── debug.yaml         # 디버깅용 합성 데이터 설정(편집 레이어)
 ├── main.py
 ├── src/
 │   ├── schema.py      # config.yaml 로드·스키마 완성도 검사
 │   ├── preprocess.py
 │   ├── ledger.py      # 제출 원장(append-only)
+│   ├── process.py     # 파일별 단계 진행 기록(append-only)
 │   ├── template.py    # 엑셀 템플릿 생성
+│   ├── synthetic.py   # 디버깅용 합성 데이터 (randomizer, humanizer)
+│   ├── debugcfg.py    # debug.yaml 로드·검증
 │   └── submit.py
+├── tests/             # pytest. 로컬 가짜 폼(tests/mockform.py)으로 브라우저 흐름까지 검증
 ├── 입력자료/
 │   ├── _template_성인.xlsx
 │   ├── _template_아동.xlsx
 │   └── 2026-12-03_고실마을.xlsx
 ├── log/
 │   ├── submissions.jsonl
+│   ├── process.jsonl
 │   └── run_YYYYMMDD-HHMMSS.log
 ├── evidence/
 │   └── 2026-12-03_고실마을/
@@ -50,31 +67,81 @@ survey-autofill/
 | `입력자료/_template_<폼>.xlsx` | `config.yaml`의 화이트리스트로 **엑셀 드롭다운**을 만든 빈 양식. 오타가 입력 단계에서 아예 생기지 않는다. 폼이 바뀌면 재생성한다. 성인/아동 폼의 문항이 달라서 폼마다 하나씩 만든다. |
 | `입력자료/*.xlsx` | 수업당 파일 1개. 시트1 `수업정보`(공통값), 시트2 `참가자`(사람별 값). 공통값을 한 번만 적으려고 시트를 나눴다. |
 | `log/submissions.jsonl` | 제출 원장. append-only. 재실행할 때 완료된 행을 건너뛰는 근거(중복 방지)이자 감사 기록이다. |
+| `log/process.jsonl` | 파일별 단계 기록(check, dry-run, confirm, submit). "이 파일 어디까지 했지?"에 답한다. `status`가 읽는다. |
+| `src/synthetic.py` | 실전 데이터 없이 흐름을 돌려 보는 디버깅 도구. randomizer는 화이트리스트 안에서 고른 가짜 응답자 파일을, humanizer는 사람이 낼 법한 입력 실수를 넣은 파일을 만든다. 숨김 시트 `_합성데이터`와 `합성-` row_id로 표시되고, 표시가 있으면 로컬 가짜 폼에만 제출된다. |
+| `tests/` | 촘촘한 테스트. 검증 규칙, 원장·진행 기록, 그리고 가짜 폼에 실제 브라우저로 입력해 **화면에 들어간 값이 엑셀의 완성 답안과 같은지**, 실패 시 멈추는지, 재실행 시 중복이 없는지 확인한다. 실제 사이트에는 접속하지 않는다. |
 | `log/run_*.log` | 실행별 상세 로그. 실패 원인을 추적하는 용도라 원장과 섞지 않는다. |
 | `evidence/` | 행마다 페이지별·제출 직전·success 화면 스크린샷. "이 응답 진짜 넣었냐"는 질문에 대한 증빙이고, dry-run 결과를 눈으로 확인하는 수단이다. |
 | `.gitignore` | `입력자료/*.xlsx`(템플릿 제외), `log/`, `evidence/` 제외. 응답자 데이터 보호. |
 
-`tests/`는 두지 않는다. 검증 로직은 `check`, 브라우저 로직은 `dry-run`이 실전 데이터로 확인해 주므로 이 규모에서는 별도 테스트의 이득이 작다.
+좋은 코드는 거추장스럽지 않게, 좋은 테스트는 거추장스러울 만큼 촘촘하게. 코드를 바꾸면 `pytest`를 돌린다.
+
+**검수(뮤테이션 테스트):** 테스트가 정말 무언가를 지키는지 확인하려고, 검증·안전장치를 한 줄씩 일부러 망가뜨린 뒤
+테스트가 실패하는지 본다(정확 일치 대신 공백 무시, 필수·row_id·머리글 검사 끔, 합성 표시 무시, TODO 검사 끔,
+완료 행 건너뛰기·결과 불명 차단·drift·success 확인·제출 상태 확인 끔, 실패 후 계속 진행, 확인 단어 무시 등).
+안전장치를 새로 넣으면 그것을 망가뜨렸을 때 실패하는 테스트도 같이 넣고, `tests/mutation_check.py`에 한 줄 추가한다. 실행: `python tests/mutation_check.py` (약 10분).
 
 ## 설치 (라파)
 
 ```
 cd survey-autofill
 python3 -m venv .venv && . .venv/bin/activate
-pip install -e .
+pip install -e .            # 테스트까지: pip install -e '.[dev]'
 playwright install --with-deps chromium
 ```
 
+테스트: `pytest` (브라우저 테스트 포함 약 1분). Playwright 기본 chromium 대신 다른 실행 파일을 쓰려면
+`PW_CHROMIUM_EXECUTABLE=/경로/chrome pytest`.
+
 ## 명령
 
+일반:
+```
+python main.py run    <xlsx>         # check → dry-run → 스크린샷 확인 후 '제출' 입력 → submit
+python main.py status <xlsx>         # 단계별 마지막 기록, 행별 제출 상태, 남은 행 수
+```
+
+고급:
 ```
 python main.py template [성인|아동]  # config.yaml → 입력자료/_template_<폼>.xlsx 생성 (생략 시 둘 다)
 python main.py check   <xlsx>        # 전처리 + 검증만 (네트워크 X)
 python main.py dry-run <xlsx>        # 실제 폼에 끝까지 채우되 제출 버튼은 안 누름, 페이지별 스크린샷
-python main.py submit  <xlsx>        # 실제 제출
+python main.py submit  <xlsx>        # 실제 제출. 이 파일의 성공한 dry-run 기록이 없으면 거부
 ```
 
-권장 순서: `check` → `dry-run` → evidence 확인 → `submit`.
+디버깅 전용 (실제 제출 불가):
+```
+python main.py debug-data <성인|아동> [--n 20] [--seed 1] [--humanize K] [--kinds 유형,유형]
+  # 입력자료/_합성_<폼>_s<seed>.xlsx, --humanize면 입력 실수 K개를 넣은 _실수K.xlsx도 함께
+```
+
+humanizer 실수 유형 (`src/synthetic.py`의 `ALL_KINDS`):
+
+| 묶음 | 유형 |
+|---|---|
+| 기관명 표기 변형 (가장 잦음) | 붙은 단어 띄어 씀(`지실마을`→`지실 마을`), 한 곳 붙여 씀, 작은 빠뜨림(`작은도서관`→`도서관`), 작은 넣기, 단어 생략(`지실마을 키움 작은도서관`→`지실마을 작은도서관`) |
+| 값 변형 (참가자 칸·수업정보 공통값) | 뒤 공백, 앞 공백, 전각 공백, NBSP 공백(웹에서 복사), 보이지 않는 문자(폭 없는 공백), 띄어쓰기 빠뜨림/추가, 번호 기호 빠뜨림(`⑤ 광주`→`광주`), 번호를 숫자로(`⑤`→`5`), 끝에 마침표, 줄바꿈 포함 |
+| 칸 | 다른 문항 보기(옆 칸 값을 잘못 적음), 보기 번호만 적음(`2`), 필수칸 비움 |
+| 행 | row_id 중복, row_id 비움 |
+| 수업정보 | 공통값 변형, 공통값 비움 |
+| 단독 | 머리글 오타 (머리글이 틀리면 행 검증 전에 멈추므로 다른 유형과 섞지 않는다) |
+
+테스트는 유형마다, 그리고 섞은 경우마다 check가 넣은 실수를 모두 잡는지 확인한다.
+
+`debug.yaml`에서 조절하는 것 (명령줄 옵션이 있으면 그쪽이 우선):
+
+| 항목 | 뜻 |
+|---|---|
+| `randomizer.n`, `seed` | 합성 응답자 수, seed |
+| `humanizer.count` / `row_density` | 파일당 실수 개수 / 응답자 행 대비 실수 비율 |
+| `humanizer.sheets`, `fields` | 실수를 넣을 시트, 문항 |
+| `humanizer.weights` | 유형별 뽑힐 비율 (0이면 제외) |
+| `test.seeds`, `n`, `count` | 섞인 실수 테스트를 몇 개 seed로, 몇 명·몇 개씩 돌릴지 |
+
+조절 인자는 **검증기를 얼마나 세게 시험하느냐**에 관한 것만 둔다. randomizer는 보기 목록에서 균등하게 고르며,
+응답 분포(평균·비율·인구 구성 등)를 맞추는 설정이나 그런 설정을 꽂을 자리는 만들지 않는다(원칙 4).
+
+`run`의 확인 단계에서는 `제출`을 정확히 입력해야 진행한다. 그 밖의 입력은 제출 없이 끝낸다.
 `--headed`를 붙이면 브라우저 창을 띄운다(데스크톱에서 화면 확인할 때).
 
 `config.yaml`에 `TODO`가 남아 있으면 `template`·`check`·`dry-run`·`submit` 모두 시작하지 않고 남은 항목을 출력한다.
@@ -94,6 +161,8 @@ python main.py submit  <xlsx>        # 실제 제출
 2. `참가자` 시트의 각 행에 공통값과 리커트 기본값을 합친 뒤, 행의 예외 응답으로 덮어써서 완성 답안을 만든다.
 3. 검증 (하나라도 실패하면 **전체 중단**, 실패 목록 출력):
    - 모든 값이 해당 문항의 화이트리스트 보기와 **문자 단위로 정확히 일치**하는가 (앞뒤 공백도 다르면 실패)
+   - 주관식이라도 `known_values`(예: 기관명 목록)가 있으면 그 목록과 정확히 일치하는가.
+     틀리면 가까운 표기를 "비슷한 값"으로 알려 준다(자동으로 고치지는 않는다)
    - 필수 문항이 모두 채워졌는가
    - `row_id`가 비어 있지 않고 파일 안에서 중복되지 않는가
    - config에 없는 머리글·항목이 없는가 (오타 방지)
@@ -107,7 +176,9 @@ python main.py submit  <xlsx>        # 실제 제출
 4. 페이지별로 필드 타입에 맞게 입력하고 "다음 →"으로 넘긴다. 클릭할 보기는 화면 문자열과 정확히 일치하는 것만 고르고, 없으면 정지한다.
 5. 제출 직전 스크린샷을 저장한다. dry-run이면 여기서 컨텍스트를 닫고 다음 행으로 간다.
 6. 원장에 `submitting`을 먼저 적고, 제출 버튼을 누르고, `POST …/api/response/{formId}/submit` 응답을 가로챈다.
-7. **성공 판정(둘 다 만족해야 성공):** 가로챈 응답이 200이고 responseId를 포함함 + `/success/{formId}` 페이지 도달.
+7. **성공 판정(둘 다 만족해야 성공):** 가로챈 응답이 200이고 responseId를 확인함 + `/success/{formId}` 페이지 도달.
+   200이 아니면 응답 본문을 읽지 않고 바로 실패로 정지한다(화면이 넘어가는 중에 본문을 읽으면 Playwright가 멈출 수 있음. 테스트로 재현됨).
+   responseId는 submit 응답 본문에서 읽고, 제출 직후 페이지가 넘어가 본문이 사라졌으면 페이지가 보낸 submit 요청 본문에서 읽는다(원장의 `response_id_source`).
 8. success 스크린샷을 저장하고 원장에 `success`로 기록한 뒤 컨텍스트를 닫는다.
 9. 7번이 실패하면 원장에 실패로 기록하고 **즉시 전체 정지.** 다음 행으로 넘어가지 않는다.
 
@@ -158,6 +229,7 @@ python main.py submit  <xlsx>        # 실제 제출
 - [ ] **아동 폼(`7S5kdMqAuJOQfAivnfcF`) 매핑.** 위와 같은 방법으로 진행. 성인 폼과 필드 UUID가 다르다.
 - [ ] `35d3ffac`, `d06a8eaf`의 실제 질문 문구.
 - [ ] 리커트 문항별 `default` 값 (현장에서 "아니면 손 드세요"로 물은 기준 답).
+- [ ] HAR에서 submit 요청·응답 본문에 responseId가 어떤 키로 들어 있는지 확인.
 - [ ] 제출 버튼 문구(`ui.submit_button`), "다음 →" 버튼 문구 확인.
 - [ ] 실제 DOM에서 문항 컨테이너 찾기(`src/submit.py`의 `_question_container`)가 맞는지 첫 dry-run에서 확인. 왈라 폼 DOM을 아직 못 봤으므로 문항 문구 기준의 일반적인 탐색으로 짜 두었다.
 - [ ] 라파(Ubuntu 24.04, arm64)에서 `playwright install chromium`이 되는지, headless 실행 메모리가 충분한지 실제로 확인.
