@@ -244,9 +244,30 @@ humanizer 실수 유형 (`src/synthetic.py`의 `ALL_KINDS`):
 - 문항 문구 18개에 프로그램명이 들어 있다. 저장소에는 `{프로그램명}`으로 적고 `local.yaml` 값으로 채운다.
 - 제출: `POST /api/response/{formId}/submit` 요청 본문은 `{responseId, deviceId, response: {uuid: 값}}`,
   응답 본문은 `{formId, responseId}`. 객관식·체크박스 값은 `["보기"]`, 주관식은 문자열.
-- 제출 버튼은 폼 설정의 `buttonLabel`이 비어 있어 왈라 기본 문구를 쓴다. 기본 문구는 화면에서 확인해야 한다
-  (`ui.submit_button`은 왈라 문구 표의 "제출"로 추정해 둠).
+- 제출 버튼은 폼 설정의 `buttonLabel`이 비어 있어 왈라 기본 문구를 쓴다. 화면에서 확인한 문구는 **"응답 제출"**이다.
 - HAR 파일에는 기기 ID 등이 들어 있으므로 저장소에 올리지 않는다(`.gitignore`의 `*.har`).
+
+## 화면 구조 (아동 폼 HAR을 오프라인으로 재현해 확인, 2026-12-02)
+
+HAR의 HTML은 로딩 껍데기뿐이지만, 같이 들어 있는 JS 묶음으로 화면을 그대로 재현할 수 있다
+(Playwright `route_from_har(..., not_found="abort")`: HAR에 없는 요청은 전부 차단되므로 실제 사이트에는 닿지 않는다).
+`src/submit.py`의 화면 탐색은 이렇게 확인한 구조에 맞춰져 있고, 테스트용 가짜 폼(`tests/mockform.py`)도 같은 구조다.
+
+| 대상 | 화면 구조 |
+|---|---|
+| 문항 | `<div id="field_container_{uuid}">` 안에 `<h3>질문</h3>`. 필수면 `* 필수 입력` 문구가 있다 |
+| 주관식 | 문항 안의 `<input type="text">`(짧은 글) 또는 `<textarea>`(긴 글) |
+| 객관식 | `<label>보기<button role="radio" aria-checked="…"></label>` |
+| 체크박스 | `<label><span>보기</span><button role="checkbox" aria-checked="…"></label>` |
+| 직접입력 | 객관식 문항 안에 `<input placeholder="직접입력">`이 하나 더 있다 |
+| 버튼 | `응답 제출`. `다음 →` 버튼은 한 페이지 폼에서는 숨겨져 있다 |
+
+drift 검사는 첫 행에서 문항마다 질문 문구, 필수 여부, 보기 목록(순서까지), 직접입력 칸 유무를 화면과 비교한다.
+입력할 때는 보기를 누른 뒤 `aria-checked`로 그 보기 하나만 선택됐는지 확인한다.
+
+재현한 화면에 이 도구의 입력 코드를 그대로 돌려 확인한 것: 27문항 drift 검사 통과, 입력 후 화면의 JS가 만든
+제출 요청 본문(`response`)이 엑셀 답안과 27문항 모두 일치. 제출 요청 자체는 차단되므로 그 뒤(응답, success 이동)는
+HAR 기록과 가짜 폼 테스트로만 확인했다. **실제 사이트를 상대로 한 첫 dry-run은 아직 하지 않았다.**
 
 ## 미해결
 
@@ -254,6 +275,6 @@ humanizer 실수 유형 (`src/synthetic.py`의 `ALL_KINDS`):
 - [ ] 리커트 문항별 `default` 값 (현장에서 "아니면 손 드세요"로 물은 기준 답). 지금은 default가 없어 모든 칸을 채워야 한다.
 - [ ] 필수 주관식(소감, 개선점)을 안 쓴 참가자는 무엇으로 입력할지.
 - [ ] 참여시설명 `known_values`에 실제 시설명 추가.
-- [ ] 제출 버튼 문구(`ui.submit_button`). 첫 dry-run에서 다르면 화면의 버튼 목록이 출력된다.
-- [ ] 실제 DOM에서 문항 컨테이너 찾기(`src/submit.py`의 `_question_container`)가 맞는지 첫 dry-run에서 확인. 왈라 폼 DOM을 아직 못 봤으므로 문항 문구 기준의 일반적인 탐색으로 짜 두었다. 체크박스·직접 입력 보기의 실제 마크업도 같이 확인.
+- [ ] 실제 사이트에서 첫 dry-run(제출 직전까지). 화면 구조는 오프라인 재현으로 맞췄지만 실제 접속으로는 아직 확인하지 않았다.
+- [ ] 성인 폼은 페이지가 여러 개일 수 있다. `다음 →` 버튼과 페이지별 화면 구조는 성인 HAR을 받으면 같은 방법으로 확인한다.
 - [ ] 라파(Ubuntu 24.04, arm64)에서 `playwright install chromium`이 되는지, headless 실행 메모리가 충분한지 실제로 확인.
