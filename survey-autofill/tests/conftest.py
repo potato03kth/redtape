@@ -17,7 +17,8 @@ from src import schema  # noqa: E402
 
 # 로컬 가짜 폼과 짝을 이루는 테스트 스키마. 실제 폼 스키마가 아니다.
 TEST_FIELDS = [
-    {"key": "장소", "uuid": "u-place", "question": "교육 장소는 어디입니까?", "type": "text", "source": "수업정보", "required": True},
+    {"key": "장소", "uuid": "u-place", "question": "교육 장소는 어디입니까?", "type": "text", "source": "수업정보", "required": True,
+     "known_values": ["테스트 도서관", "지실마을 키움 작은도서관", "고실마을 작은도서관", "새솔마을 어린이 도서관"]},
     {"key": "지역", "uuid": "u-region", "question": "지역을 골라 주세요", "type": "choice",
      "options": ["① 서울", "⑤ 광주", "⑥ 대구"], "source": "수업정보", "required": True},
     {"key": "성별", "uuid": "u-sex", "question": "성별은?", "type": "choice", "options": ["남자", "여자"],

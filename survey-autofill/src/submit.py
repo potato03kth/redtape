@@ -248,6 +248,9 @@ def run(batch: Batch, cfg: Config, *, dry_run: bool, ledger: L.Ledger, evidence_
                         clicked = True
                         submit_btn.click()
                     resp = resp_info.value
+                    if resp.status != 200:
+                        # 실패 응답의 본문은 읽지 않는다. 화면이 넘어가는 중에 본문을 읽으면 Playwright가 멈출 수 있다.
+                        raise Stop(f"제출 응답이 성공이 아닙니다: status={resp.status}")
                     response_id, id_source = _json_response_id(resp), "submit 응답"
                     if not response_id:
                         # 페이지가 보낸 제출 요청 본문. 이미 브라우저가 보낸 값이라 페이지 이동과 경쟁하지 않는다.
@@ -255,8 +258,8 @@ def run(batch: Batch, cfg: Config, *, dry_run: bool, ledger: L.Ledger, evidence_
                             response_id, id_source = _find_response_id(resp.request.post_data_json), "submit 요청"
                         except Exception:
                             pass
-                    if resp.status != 200 or not response_id:
-                        raise Stop(f"제출 응답이 성공이 아닙니다: status={resp.status}, responseId={response_id!r}")
+                    if not response_id:
+                        raise Stop("제출 응답은 200이지만 responseId를 확인하지 못했습니다.")
                     page.wait_for_url(re.compile(rf"/success/{re.escape(form.form_id)}"), timeout=submit_timeout)
                     page.screenshot(path=str(shots / f"{_safe(r.row_id)}_success.png"), full_page=True)
                     ledger.append(file_name, r.row_id, L.SUCCESS, response_id=response_id, response_id_source=id_source)

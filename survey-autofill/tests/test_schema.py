@@ -17,6 +17,12 @@ def test_committed_config_refuses_until_filled():
         assert "TODO" in e.value.problems[0]
 
 
+def test_todo_anywhere_is_refused(offline_cfg_path):
+    """다른 항목이 모두 정상이어도 TODO가 하나라도 남아 있으면 거부한다."""
+    msg = _broken(offline_cfg_path, lambda f: f["fields"][2].update(question="성별은? TODO"))
+    assert "TODO" in msg and "fields[2].question" in msg
+
+
 def test_test_config_is_valid(form):
     assert [f.key for f in form.fields][:3] == ["장소", "지역", "성별"]
 
@@ -38,6 +44,8 @@ def _broken(offline_cfg_path, mutate):
     (lambda f: f["fields"][0].update(source="참가자", default="x"), "default"),
     (lambda f: f["fields"][1].update(key="장소"), "중복"),
     (lambda f: f["fields"][2].update(type="multi"), "type"),
+    (lambda f: f["fields"][2].update(known_values=["남자"]), "known_values는 주관식"),
+    (lambda f: f["fields"][0].update(known_values=["a", "a"]), "known_values에 중복"),
 ])
 def test_schema_problems(offline_cfg_path, mutate, expect):
     assert expect in _broken(offline_cfg_path, mutate)

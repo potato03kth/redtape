@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import difflib
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -172,6 +174,29 @@ def _check_values(where: str, fields, answers: dict[str, str | None]) -> list[st
             if f.required:
                 out.append(f"{where} 필수 문항 '{f.key}'이(가) 비어 있습니다.")
             continue
-        if f.type == "choice" and v not in f.options:
-            out.append(f"{where} '{f.key}' 값 '{v}'이(가) 보기와 정확히 일치하지 않습니다.")
+        if f.allowed and v not in f.allowed:
+            what = "보기" if f.type == "choice" else "허용 목록(known_values)"
+            hint = suggest(v, f.allowed)
+            out.append(f"{where} '{f.key}' 값 {v!r}이(가) {what}과 정확히 일치하지 않습니다."
+                       + (f" 비슷한 값: {hint!r}" if hint else ""))
     return out
+
+
+_INVISIBLE = re.compile(r"[\s\u200b\u200c\u200d\ufeff]+")
+
+
+def _loose(s: str) -> str:
+    """제안용 느슨한 비교 키: 모든 공백·보이지 않는 문자, '작은', 끝 마침표를 지운다. 검증에는 쓰지 않는다."""
+    return _INVISIBLE.sub("", s).replace("작은", "").rstrip(".")
+
+
+def suggest(value: str, allowed: list[str]) -> str | None:
+    """틀린 값에 가장 가까운 허용 값. 사람에게 보여 주는 힌트일 뿐, 자동으로 고치지 않는다."""
+    key = _loose(value)
+    same = [a for a in allowed if _loose(a) == key]
+    if len(same) == 1:
+        return same[0]
+    close = difflib.get_close_matches(key, [_loose(a) for a in allowed], n=1, cutoff=0.6)
+    if close:
+        return next(a for a in allowed if _loose(a) == close[0])
+    return None

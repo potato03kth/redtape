@@ -98,7 +98,7 @@ def test_drift_stops_whole_run(cli, cfg_path, xlsx, mock, work):
     assert mock.submissions == [] and _ledger(work) == []
 
 
-@pytest.mark.parametrize("mode", ["server_error", "no_success"])
+@pytest.mark.parametrize("mode", ["server_error", "no_success", "error_redirect", "no_id"])
 def test_failure_after_click_stops_and_blocks_rerun(cli, cfg_path, xlsx, mock, work, mode):
     assert cli(cfg_path, "dry-run", xlsx).returncode == 0
     mock.mode = mode

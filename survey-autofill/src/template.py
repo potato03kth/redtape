@@ -31,14 +31,14 @@ def build(form: schema.Form, out: Path) -> Path:
     ranges: dict[str, str] = {}
     col = 0
     for f in form.fields:
-        if f.type != "choice":
+        if not f.allowed:
             continue
         col += 1
         letter = get_column_letter(col)
         opts.cell(row=1, column=col, value=f.key)
-        for i, o in enumerate(f.options, start=2):
+        for i, o in enumerate(f.allowed, start=2):
             opts.cell(row=i, column=col, value=o)
-        ranges[f.key] = f"{quote_sheetname(OPTIONS_SHEET)}!${letter}$2:${letter}${len(f.options) + 1}"
+        ranges[f.key] = f"{quote_sheetname(OPTIONS_SHEET)}!${letter}$2:${letter}${len(f.allowed) + 1}"
 
     def dropdown(ws, key: str, cell_range: str) -> None:
         dv = DataValidation(type="list", formula1=ranges[key], allow_blank=True)
@@ -53,7 +53,7 @@ def build(form: schema.Form, out: Path) -> Path:
     info.append([FORM_KEY, form.name, "바꾸지 마세요"])
     for f in form.by_source("수업정보"):
         info.append([f.key, None, f.question])
-        if f.type == "choice":
+        if f.allowed:
             dropdown(info, f.key, f"B{info.max_row}")
     for c in info[1]:
         c.font = HEAD
@@ -75,7 +75,7 @@ def build(form: schema.Form, out: Path) -> Path:
             blank = "빈칸 = 미응답" + (" (필수 문항이라 검증 실패)" if f.required else "")
         head.comment = Comment(f"{f.question}\n\n{blank}", "survey-autofill")
         people.column_dimensions[letter].width = 16
-        if f.type == "choice":
+        if f.allowed:
             dropdown(people, f.key, f"{letter}2:{letter}{PEOPLE_ROWS + 1}")
     for c in people[1]:
         c.font = HEAD

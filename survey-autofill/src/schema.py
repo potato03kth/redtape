@@ -31,6 +31,12 @@ class Field:
     required: bool
     options: list[str] = field(default_factory=list)
     default: str | None = None
+    known_values: list[str] = field(default_factory=list)  # 주관식 허용 목록(예: 기관명). 비면 검사 안 함
+
+    @property
+    def allowed(self) -> list[str]:
+        """값이 정확히 일치해야 하는 목록. 객관식은 보기, 주관식은 known_values(없으면 빈 목록 = 자유 입력)."""
+        return self.options if self.type == "choice" else self.known_values
 
 
 @dataclass
@@ -86,6 +92,7 @@ def load(path: Path) -> Config:
                 required=d.get("required") is True,
                 options=[str(o) for o in (d.get("options") or [])],
                 default=None if d.get("default") is None else str(d.get("default")),
+                known_values=[str(o) for o in (d.get("known_values") or [])],
             )
             for d in (f.get("fields") or [])
         ]
@@ -136,6 +143,11 @@ def validate_form(cfg: Config, form_name: str, *, need_ui: bool) -> Form:
                 problems.append(f"{where}: options에 중복 보기가 있습니다.")
         elif f.options:
             problems.append(f"{where}: 주관식인데 options가 있습니다.")
+        if f.known_values:
+            if f.type != "text":
+                problems.append(f"{where}: known_values는 주관식(text)에만 씁니다. 객관식은 options.")
+            if len(set(f.known_values)) != len(f.known_values):
+                problems.append(f"{where}: known_values에 중복 값이 있습니다.")
         if f.default is not None:
             if f.source != "참가자":
                 problems.append(f"{where}: default는 참가자 문항에만 씁니다.")

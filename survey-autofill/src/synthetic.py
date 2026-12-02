@@ -13,6 +13,7 @@ preprocess가 이 표시를 읽어 Batch.synthetic을 켜고, submit은 합성 �
 from __future__ import annotations
 
 import random
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -50,12 +51,14 @@ def randomize(form: schema.Form, out: Path, *, n: int, seed: int) -> Path:
     info = wb[SHEET_INFO]
     for row in info.iter_rows(min_row=3):
         f = form.field(str(row[0].value))
-        row[1].value = rng.choice(f.options) if f.type == "choice" else f"합성 텍스트 {f.key}"
+        row[1].value = rng.choice(f.allowed) if f.allowed else f"합성 텍스트 {f.key}"
     people = wb[SHEET_PEOPLE]
     for i in range(1, n + 1):
         vals: list[str | None] = [f"{ROW_PREFIX}{i}"]
         for f in form.by_source("참가자"):
-            if f.type == "text":
+            if f.type == "text" and f.known_values:
+                vals.append(rng.choice(f.known_values))
+            elif f.type == "text":
                 vals.append(rng.choice([None, f"합성 답변 {i}"]) if not f.required else f"합성 답변 {i}")
             elif f.default is not None:
                 vals.append(rng.choice([None, None, None, *f.options]))  # 대부분 빈칸 = 기본값
@@ -81,7 +84,36 @@ VALUE_KINDS: dict[str, "callable"] = {
     "번호를 숫자로": lambda v: f"{CIRCLED.index(v[0]) + 1}{v[1:]}" if v[:1] in CIRCLED else None,
     "끝에 마침표": lambda v: v + ".",
     "줄바꿈 포함": lambda v: v.replace(" ", "\n", 1) if " " in v else v + "\n",
+    # 기관명 표기 변형: 실제로 가장 잦은 실수 (지실마을 ↔ 지실 마을, 작은도서관 ↔ 도서관 등)
+    "붙은 단어 띄어 씀": lambda v: _split_suffix(v),
+    "한 곳 붙여 씀": lambda v: v[:v.rindex(" ")] + v[v.rindex(" ") + 1:] if " " in v else None,
+    "작은 빠뜨림": lambda v: _drop_small(v),
+    "작은 넣기": lambda v: v.replace("도서관", "작은도서관", 1) if "도서관" in v and "작은" not in v else None,
+    "단어 생략": lambda v: " ".join(w for i, w in enumerate(v.split()) if i != 1) if len(v.split()) >= 3 else None,
 }
+NAME_KINDS = ("붙은 단어 띄어 씀", "한 곳 붙여 씀", "작은 빠뜨림", "작은 넣기", "단어 생략")
+_SUFFIXES = ("작은도서관", "도서관", "마을", "센터", "회관", "학교", "아파트")
+
+
+def _split_suffix(v: str) -> str | None:
+    """붙여 쓴 단어 하나를 띄어 쓴다: '지실마을' → '지실 마을', '작은도서관' → '작은 도서관'."""
+    words = v.split(" ")
+    for i, w in enumerate(words):
+        if w == "작은도서관":
+            words[i] = "작은 도서관"
+            return " ".join(words)
+        for suf in _SUFFIXES[1:]:
+            if w.endswith(suf) and len(w) > len(suf):
+                words[i] = w[: -len(suf)] + " " + suf
+                return " ".join(words)
+    return None
+
+
+def _drop_small(v: str) -> str | None:
+    if "작은" not in v:
+        return None
+    out = re.sub(r"\s*작은\s*", " ", v).strip()
+    return out or None
 CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮"
 # 값 변형 외의 유형
 CELL_KINDS = ("다른 문항 보기", "보기 번호만 적음", "필수칸 비움")
@@ -169,11 +201,11 @@ def humanize(src: Path, out: Path, form: schema.Form, *, seed: int, count: int =
                     continue
                 bad = None
             else:
-                if f.type != "choice":
+                if not f.allowed or row[1].value is None:
                     continue
                 sub = kind if kind in VALUE_KINDS else rng.choice(list(VALUE_KINDS))
                 bad = VALUE_KINDS[sub](str(row[1].value))
-                if bad is None or bad in f.options:
+                if bad is None or bad in f.allowed:
                     continue
                 if kind not in VALUE_KINDS:
                     kind = f"공통값 변형: {sub}"
@@ -210,7 +242,9 @@ def humanize(src: Path, out: Path, form: schema.Form, *, seed: int, count: int =
             if not f.required or f.default is not None:
                 continue  # 기본값 있는 칸은 비워도 정상
             bad = None
-        elif f.type != "choice":
+        elif not f.allowed:
+            continue  # 자유 입력 주관식은 무엇이 틀린 값인지 정할 수 없다
+        elif kind in ("다른 문항 보기", "보기 번호만 적음") and f.type != "choice":
             continue
         elif kind == "다른 문항 보기":
             others = [o for g in form.fields if g.type == "choice" and g.key != f.key
@@ -228,7 +262,7 @@ def humanize(src: Path, out: Path, form: schema.Form, *, seed: int, count: int =
             if base is None:
                 continue
             bad = VALUE_KINDS[kind](base)
-            if bad is None or bad in f.options:
+            if bad is None or bad in f.allowed:
                 continue
         cell.value = bad
         used.add((r, f.key))

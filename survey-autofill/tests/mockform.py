@@ -5,6 +5,8 @@ mode
   fast_redirect  제출 응답 직후 바로 이동(응답 본문을 못 읽는 경우 재현)
   server_error   submit이 500
   no_success     submit은 200인데 success 페이지로 가지 않음
+  no_id          submit이 200이고 success로 가지만 요청·응답 어디에도 responseId가 없음
+  error_redirect submit이 500인데도 화면은 success로 넘어감(화면만 믿으면 안 되는 경우)
 """
 
 from __future__ import annotations
@@ -50,8 +52,9 @@ sb.onclick = async () => {{
     const el = document.querySelector(`[name="${{n}}"]:checked`) || document.querySelector(`input[type=text][name="${{n}}"]`);
     answers[n] = el ? el.value : null;
   }}
-  const r = await fetch('/api/response/{FORM_ID}/submit', {{method: 'POST', body: JSON.stringify({{responseId: g.responseId, answers}})}});
-  if (!r.ok) return;
+  const r = await fetch('/api/response/{FORM_ID}/submit', {{method: 'POST', body: JSON.stringify(window.MODE === 'no_id' ? {{answers}} : {{responseId: g.responseId, answers}})}});
+  if (!r.ok && window.MODE !== 'error_redirect') return;
+  if (!r.ok) {{ location.href = '/success/{FORM_ID}'; return; }}
   const j = await r.json();
   if (window.MODE !== 'fast_redirect') await new Promise(z => setTimeout(z, 300));
   if (window.MODE !== 'no_success') location.href = '/success/{FORM_ID}';
@@ -92,9 +95,11 @@ class MockForm:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
                 if self.path != f"/api/response/{FORM_ID}/submit":
                     return self._send(404, "{}")
-                if outer.mode == "server_error":
+                if outer.mode in ("server_error", "error_redirect"):
                     return self._send(500, json.dumps({"error": "boom"}))
                 outer.submissions.append(body)
+                if outer.mode == "no_id":
+                    return self._send(200, json.dumps({"data": {}}))
                 self._send(200, json.dumps({"data": {"responseId": body.get("responseId")}}))
 
             def log_message(self, *a):
