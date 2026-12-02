@@ -175,7 +175,7 @@ def _check_values(where: str, fields, answers: dict[str, str | None]) -> list[st
                 out.append(f"{where} 필수 문항 '{f.key}'이(가) 비어 있습니다.")
             continue
         if f.allowed and v not in f.allowed:
-            what = "보기" if f.type == "choice" else "허용 목록(known_values)"
+            what = "보기" if f.is_choice else "허용 목록(known_values)"
             hint = suggest(v, f.allowed)
             out.append(f"{where} '{f.key}' 값 {v!r}이(가) {what}과 정확히 일치하지 않습니다."
                        + (f" 비슷한 값: {hint!r}" if hint else ""))

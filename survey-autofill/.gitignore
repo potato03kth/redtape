@@ -5,6 +5,10 @@
 log/
 evidence/
 
+# 로컬 값(프로그램명 등)과 브라우저 기록: git에 올리지 않는다
+local.yaml
+*.har
+
 # 파이썬
 .venv/
 __pycache__/

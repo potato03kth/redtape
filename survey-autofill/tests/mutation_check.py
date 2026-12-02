@@ -30,6 +30,7 @@ M = [
  ("합성 표시 무시", "src/preprocess.py", "    synthetic = SYNTHETIC_SHEET in wb.sheetnames\n", "    synthetic = False\n", FAST),
  ("합성 row_id 표시 무시", "src/preprocess.py", "    synthetic = synthetic or any(", "    synthetic = synthetic and any(", FAST),
  ("config TODO 검사 끔", "src/schema.py", "    if todos:\n", "    if False:\n", FAST),
+ ("채워지지 않은 {프로그램명} 허용", "src/schema.py", "    if missing:\n", "    if False:\n", FAST),
  ("default가 보기에 없어도 허용", "src/schema.py", "            if f.type != \"choice\" or f.default not in f.options:", "            if False:", FAST),
  ("합성 데이터 제출 차단 끔", "src/submit.py", "    if batch.synthetic and host not in LOCAL_HOSTS:", "    if False:", FAST),
  ("완료 행 건너뛰기 끔", "src/submit.py", "        skipped = [r.row_id for r in todo if state.get(r.row_id, {}).get(\"result\") in L.DONE]", "        skipped = []", FLOW),

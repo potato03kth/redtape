@@ -7,13 +7,17 @@
 #   key       엑셀 머리글(참가자 시트) 또는 항목 이름(수업정보 시트). 사람이 읽는 짧은 이름.
 #   uuid      폼 필드 UUID 전체.
 #   question  화면에 보이는 질문 문구. drift 검사와 화면에서 문항을 찾는 기준이라 문자 단위로 정확해야 한다.
-#   type      choice(객관식 하나 고르기) | text(주관식)
-#   options   choice일 때 보기 화이트리스트. ①, ⑤ 같은 번호 기호까지 화면 문자열 그대로.
+#   type      choice(객관식 하나 고르기) | checkbox(화면은 여러 개 선택. 이 도구는 하나만 고른다) | text(주관식)
+#   options   choice/checkbox일 때 보기 화이트리스트. ①, ⑤ 같은 번호 기호까지 화면 문자열 그대로.
+#   custom_input (선택) true면 화면에 '직접 입력' 보기가 더 있다는 표시. 이 도구는 그 보기를 쓰지 않는다.
 #   known_values (선택) text일 때 허용 목록. 있으면 목록과 정확히 일치해야 통과(기관명 표기 흔들림 방지).
 #   source    수업정보(수업당 한 번, 모든 행 공통) | 참가자(사람마다)
 #   required  필수 문항 여부.
 #   default   (선택) 참가자 문항의 빈칸을 채울 값. "예외만 손 들기"로 받은 리커트 문항에만 쓴다.
 #             반드시 options 중 하나여야 한다.
+#
+# {프로그램명}처럼 중괄호로 적은 부분은 옆의 local.yaml(git에 올리지 않음) 값으로 채운다.
+#   local.yaml 예:  프로그램명: "..."
 #
 # pages: 화면의 페이지 경계. 각 페이지에 나오는 문항 key를 화면 순서대로.
 
@@ -27,8 +31,8 @@ run:
   chromium_executable: null # 보통 비워 둔다. playwright install 대신 시스템 chromium을 쓸 때만 경로 지정
 
 ui:
-  next_button: "다음 →"     # TODO: 화면 문구 확인
-  submit_button: "TODO"     # TODO: 제출 버튼 문구 확인
+  next_button: "다음 →"     # 페이지가 여러 개일 때 넘기는 버튼. HAR의 화면 문구
+  submit_button: "제출"     # 추정값(HAR의 왈라 문구 표). 첫 dry-run에서 다르면 화면에 보이는 버튼 목록이 출력되니 그걸로 고친다
 
 forms:
   성인:
@@ -127,15 +131,325 @@ forms:
         source: 참가자
         required: TODO
 
+  # 아동 폼: 2026-12-02 HAR(GET /v/7S5kdMqAuJOQfAivnfcF)의 formPages에서 그대로 옮김. 한 페이지에 27문항.
+  # source(수업정보/참가자)와 key는 이 도구가 정한 것이라 바꿔도 된다. uuid·question·options는 폼 원문이라 바꾸면 안 된다.
   아동:
     form_id: "7S5kdMqAuJOQfAivnfcF"
     pages:
-      - [TODO]
+      - [참여시설명, 지역, 지역규모, 연령대, 시설유형, 성별, 과학행사경험, 프로그램, 누구나즐김, 일상의일부, 편안함, 이동시간, 자주방문, 시설편리, 이해, 불편없음, 만족, 과학중요성, 학교과학도움, 더알고싶음, 생활도움, 추천, 재참여, 진로알게됨, 진로흥미, 소감, 개선점]
     fields:
-      # 성인 폼과 UUID가 다르다. HAR 확보 후 위와 같은 형식으로 작성.
-      - key: TODO
-        uuid: "TODO"
-        question: "TODO"
+      - key: 참여시설명
+        uuid: "882ae9a0-440a-4157-8183-28ee57c8b7f3"
+        question: "참여시설명을 기재해주세요(푸른마을 아파트 작은도서관)"
         type: text
-        source: TODO
+        # 시설명 허용 목록. 주관식이지만 표기가 흔들리기 쉬워서(지실마을/지실 마을, 작은도서관/도서관)
+        # 목록과 정확히 일치해야 통과한다. 새 시설이면 여기 추가하고 template을 다시 만든다.
+        known_values:
+          - "고실마을 작은도서관"
+        source: 수업정보
+        required: true
+      - key: 지역
+        uuid: "9080aa34-6826-455c-8b22-173848598b14"
+        question: "현재 거주하고 있는 지역을 선택해주세요"
+        type: choice
+        options:
+          - "① 서울"
+          - "② 부산"
+          - "③ 대구"
+          - "④ 인천"
+          - "⑤ 광주"
+          - "⑥ 대전"
+          - "⑦ 울산"
+          - "⑧ 세종"
+          - "⑨ 경기"
+          - "⑩ 강원"
+          - "⑪ 충북"
+          - "⑫ 충남"
+          - "⑬ 전북"
+          - "⑭ 전남"
+          - "⑮ 경북"
+          - "⑯ 경남"
+          - " 제주"            # 폼 원문 그대로: 번호 기호 없이 공백으로 시작한다
+        source: 수업정보
+        required: true
+      - key: 지역규모
+        uuid: "3256a3e4-85fa-457c-a42e-eca113ffc100"
+        question: "지역 규모를 선택해주세요"
+        type: choice
+        options:
+          - "① 대도시(광역시 이상)"
+          - "② 중소도시"
+          - "③ 읍/면"
+        source: 수업정보
+        required: false
+      - key: 연령대
+        uuid: "0089d76a-db00-4ef4-9ab2-3b04165eefab"
+        question: "참가자분의 연령대를 선택해주세요"
+        type: choice
+        options:
+          - "유아(미취학)"
+          - "초등학생(1~3학년)"
+          - "초등학생(4~5학년)"
+          - "중학생"
+          - "고등학생"
+        source: 참가자
+        required: true
+      - key: 시설유형
+        uuid: "221fe800-e2c1-471e-b2da-901ea9cbd911"
+        question: "참여시설의 유형을 선택해주세요"
+        type: choice
+        options:
+          - "① 아파트 커뮤니티시설"
+          - "② 공공도서관"
+          - "③ 주민센터/복지관"
+          - "④ 학교"
+        custom_input: true   # 화면에 '직접 입력' 보기가 더 있다. 이 도구는 쓰지 않는다
+        source: 수업정보
+        required: true
+      - key: 성별
+        uuid: "109a4fae-00bc-400d-abed-ffbd6b06dd63"
+        question: "참가자분의 성별을 선택해주세요"
+        type: choice
+        options:
+          - "남자"
+          - "여자"
+        source: 참가자
+        required: true
+      - key: 과학행사경험
+        uuid: "35d3ffac-5874-4883-b94a-42bc75dc4865"
+        question: "{프로그램명} 이전에도 과학 관련 행사에 참여한 경험이 있나요?"
+        type: choice
+        options:
+          - "네"
+          - "아니오"
+        source: 참가자
+        required: true
+      - key: 프로그램
+        uuid: "5bb31d2b-c628-49bd-b3e8-91f02d531ba5"
+        question: "참여한 프로그램을 선택해주세요"
+        type: checkbox
+        options:
+          - "(경상/호남제주)액체질소의 과학"
+          - "(경상/호남제주)10000볼트 갖고 놀기"
+          - "(경상/호남제주)멈춰라, 헬륨풍선!"
+          - "(경상/호남제주)플랫랜드와 차원이야기"
+          - "(경상/호남제주)인공지능, 도대체 넌 누구니?"
+          - "(경상/호남제주)아르테미스 프로젝트"
+          - "(경상,호남제주)슬라임의 찌릿한 비밀"
+          - "(경상,호남제주)속고 속이는 입속 과학"
+        source: 수업정보
+        required: true
+      - key: 누구나즐김
+        uuid: "febc4b33-6c45-4086-98b6-6d7fb17fa416"
+        question: "{프로그램명}에 참여해보니, 과학은 특별한 사람만이 아니라 누구나 편하게 즐길 수 있는 것이라고 느꼈다."
+        type: choice
+        options:
+          - "매우 그렇다"
+          - "그렇다"
+          - "보통이다"
+          - "아니다"
+          - "매우아니다"
+        source: 참가자
+        required: true
+      - key: 일상의일부
+        uuid: "70b4c4e7-98ac-400d-b7d1-ee6cd3f151f7"
+        question: "우리 동네에서 이런 프로그램을 계속 만난다면, 과학이 내 일상의 일부처럼 느껴질 것 같다."
+        type: choice
+        options:
+          - "매우 그렇다"
+          - "그렇다"
+          - "보통이다"
+          - "아니다"
+          - "매우아니다"
+        source: 참가자
+        required: true
+      - key: 편안함
+        uuid: "e23e7597-49db-4cd3-8b75-a1d7e39fcb03"
+        question: "평소 익숙한 공간에서 프로그램에 참여하니 심리적으로 편안함을 느꼈다."
+        type: choice
+        options:
+          - "매우 그렇다"
+          - "그렇다"
+          - "보통이다"
+          - "아니다"
+          - "매우아니다"
+        source: 참가자
+        required: true
+      - key: 이동시간
+        uuid: "d06a8eaf-ee40-40ed-8cd5-4b948910f52e"
+        question: "자택에서 이번 {프로그램명} 장소(도보기준)까지 이동하는 데 걸린 시간은?"
+        type: choice
+        options:
+          - "5분 미만"
+          - "5~10분"
+          - "10-15분"
+          - "15~20분"
+          - "20~30분"
+          - "30분 이상"
+        source: 참가자
+        required: true
+      - key: 자주방문
+        uuid: "e3923e3b-8e4a-421b-a4b3-1413ab4ad94b"
+        question: "{프로그램명}이 열린 장소는 내가 평소에도 자주 방문하는 곳(예: 우리 아파트 커뮤니티실, 동네 도서관 등)이었다."
+        type: choice
+        options:
+          - "그렇다"
+          - "아니다"
+        source: 참가자
+        required: true
+      - key: 시설편리
+        uuid: "c1951b63-c5e7-419d-962e-ab911b6e05b1"
+        question: "{프로그램명} 장소의 시설(공간 크기, 접근 편의시설 등)은 이용하기에 편리했습니까?"
+        type: choice
+        options:
+          - "매우 그렇다"
+          - "그렇다"
+          - "보통이다"
+          - "아니다"
+          - "매우아니다"
+        source: 참가자
+        required: true
+      - key: 이해
+        uuid: "86bc1554-dd5e-4957-82e7-8442e8b4008d"
+        question: "{프로그램명}이 무엇을 알려주려고 하는지 잘 이해가 되었나요?"
+        type: choice
+        options:
+          - "매우 그렇다"
+          - "그렇다"
+          - "보통이다"
+          - "아니다"
+          - "매우아니다"
+        source: 참가자
+        required: true
+      - key: 불편없음
+        uuid: "ef088d09-7f9e-434e-a111-dbed9bcc5fb5"
+        question: "{프로그램명}에 참여하는 동안 불편한 점 없이 잘 참여할 수 있었나요?"
+        type: choice
+        options:
+          - "매우 그렇다"
+          - "그렇다"
+          - "보통이다"
+          - "아니다"
+          - "매우아니다"
+        source: 참가자
+        required: true
+      - key: 만족
+        uuid: "2c54560b-ac78-4582-8efd-4039541a0450"
+        question: "{프로그램명}에 만족했나요?"
+        type: choice
+        options:
+          - "매우 그렇다"
+          - "그렇다"
+          - "보통이다"
+          - "아니다"
+          - "매우아니다"
+        source: 참가자
+        required: true
+      - key: 과학중요성
+        uuid: "0f58630d-e982-4919-b42f-25826879af32"
+        question: "{프로그램명}에 참여하고 나서, 과학이 우리 생활과 사회에 중요하다는 생각이 더 커졌나요?"
+        type: choice
+        options:
+          - "매우 그렇다"
+          - "그렇다"
+          - "보통이다"
+          - "아니다"
+          - "매우아니다"
+        source: 참가자
+        required: true
+      - key: 학교과학도움
+        uuid: "598df8a7-009a-4525-baaf-38773aa34285"
+        question: "{프로그램명}이 학교에서 배운 과학 내용을 이해하는데 도움이 되었나요?"
+        type: choice
+        options:
+          - "매우 그렇다"
+          - "그렇다"
+          - "보통이다"
+          - "아니다"
+          - "매우아니다"
+        source: 참가자
+        required: true
+      - key: 더알고싶음
+        uuid: "374b4638-fb9d-44eb-a401-81005d140a45"
+        question: "{프로그램명} 후 과학에 대해 더 알고 싶어졌나요?"
+        type: choice
+        options:
+          - "매우 그렇다"
+          - "그렇다"
+          - "보통이다"
+          - "아니다"
+          - "매우아니다"
+        source: 참가자
+        required: true
+      - key: 생활도움
+        uuid: "ae6df1c4-d394-4e55-b3ad-a1656991d1b4"
+        question: "{프로그램명}을 통해 과학이 우리 생활을 더 편리하고 좋게 만드는 데 도움이 된다는 것을 알게 되었나요?"
+        type: choice
+        options:
+          - "매우 그렇다"
+          - "그렇다"
+          - "보통이다"
+          - "아니다"
+          - "매우아니다"
+        source: 참가자
+        required: true
+      - key: 추천
+        uuid: "27a81e7e-af95-4a00-a80f-0896e8aff1d5"
+        question: "{프로그램명}을 친구나 가족에게 참여해 보라고 권하고 싶나요?"
+        type: choice
+        options:
+          - "매우 그렇다"
+          - "그렇다"
+          - "보통이다"
+          - "아니다"
+          - "매우아니다"
+        source: 참가자
+        required: true
+      - key: 재참여
+        uuid: "59b80a8b-69de-420d-a653-a8a4db5953dc"
+        question: "{프로그램명}에서 배운 내용을 더 찾아보고 싶거나, 이런 활동에 또 참여하고 싶어졌나요?"
+        type: choice
+        options:
+          - "매우 그렇다"
+          - "그렇다"
+          - "보통이다"
+          - "아니다"
+          - "매우아니다"
+        source: 참가자
+        required: true
+      - key: 진로알게됨
+        uuid: "6adb14f9-7a83-4e82-9ee5-b86a77cdb074"
+        question: "{프로그램명}을 통해 과학 분야의 다양한 직업과 진로를 알 수 있었나요?"
+        type: choice
+        options:
+          - "매우 그렇다"
+          - "그렇다"
+          - "보통이다"
+          - "아니다"
+          - "매우아니다"
+        source: 참가자
+        required: true
+      - key: 진로흥미
+        uuid: "f4409fd7-53c8-42c4-88c3-4f57c376da11"
+        question: "{프로그램명}을 통해 과학 분야의 직업과 진로에 관심과 흥미가 생겼나요?"
+        type: choice
+        options:
+          - "매우 그렇다"
+          - "그렇다"
+          - "보통이다"
+          - "아니다"
+          - "매우아니다"
+        source: 참가자
+        required: true
+      - key: 소감
+        uuid: "5fc79ce5-5685-4499-8d4c-eb111f93c639"
+        question: "{프로그램명}에 참여 소감을 자유롭게 적어주세요."
+        type: text
+        source: 참가자
+        required: true
+      - key: 개선점
+        uuid: "2018f4fe-1cce-4c1d-a189-dd63da3b18a7"
+        question: "{프로그램명}이 더 편하게 다가오려면 어떤 점이 개선되면 좋을지 자유롭게 적어주세요."
+        type: text
+        source: 참가자
         required: true

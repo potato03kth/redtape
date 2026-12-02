@@ -13,7 +13,7 @@ def test_builds_complete_answers(work, cfg, form):
     assert [r.row_id for r in b.respondents] == ["1", "2", "3"]
     a1, a2, a3 = (r.answers for r in b.respondents)
     # 공통값은 모두에게, 빈 리커트 칸은 기본값, 적힌 칸은 그 값
-    assert a1 == {"장소": "테스트 도서관", "지역": "⑤ 광주", "성별": "여자", "만족1": "매우 그렇다", "만족2": "매우 그렇다", "의견": None}
+    assert a1 == {"장소": "테스트 도서관", "지역": "⑤ 광주", "시설유형": "② 도서관", "수업": "(나)전기", "성별": "여자", "만족1": "매우 그렇다", "만족2": "매우 그렇다", "의견": None}
     assert a2["만족1"] == "그렇다" and a2["만족2"] == "매우 그렇다" and a2["의견"] == "재밌어요"
     assert a3["만족2"] == "보통이다"
 

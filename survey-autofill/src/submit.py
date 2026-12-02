@@ -75,7 +75,9 @@ def _choice_inputs(c: Locator) -> Locator:
 def _button(page: Page, text: str) -> Locator:
     b = page.get_by_role("button", name=text, exact=True)
     if b.count() != 1:
-        raise Stop(f"'{text}' 버튼이 화면에 {b.count()}개입니다 (1개여야 함).")
+        # 버튼 문구가 config와 다를 때 바로 고칠 수 있게, 지금 화면에 보이는 버튼을 알려 준다
+        seen = [t.strip() for t in page.get_by_role("button").all_inner_texts() if t.strip()]
+        raise Stop(f"'{text}' 버튼이 화면에 {b.count()}개입니다 (1개여야 함). 화면에 보이는 버튼: {seen}")
     return b
 
 
@@ -100,7 +102,8 @@ def _drift_check(page: Page, fields: list[Field]) -> None:
             if n != 1:
                 problems.append(f"문항 '{f.key}': 보기 {o!r}이(가) 화면에 {n}번 보입니다 (1번이어야 함).")
         n_inputs = _choice_inputs(c).count()
-        if n_inputs and n_inputs != len(f.options):
+        # custom_input 문항은 화면에 '직접 입력' 보기가 더 있어서 개수를 비교하지 않는다
+        if n_inputs and n_inputs != len(f.options) and not f.custom_input:
             problems.append(f"문항 '{f.key}': 화면 보기 수 {n_inputs}개, config 보기 수 {len(f.options)}개.")
     if problems:
         raise Stop("화면이 config.yaml과 다릅니다(drift). 재단이 폼을 바꿨을 수 있습니다:\n  - " + "\n  - ".join(problems))

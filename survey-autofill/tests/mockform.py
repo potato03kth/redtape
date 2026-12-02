@@ -21,6 +21,8 @@ QUESTIONS = [
     # (page, name, question, type, options)
     (1, "place", "교육 장소는 어디입니까?", "text", []),
     (1, "region", "지역을 골라 주세요", "choice", ["① 서울", "⑤ 광주", "⑥ 대구"]),
+    (1, "kind", "시설 유형을 골라 주세요", "custom", ["① 아파트", "② 도서관"]),      # '직접 입력' 보기가 더 있는 객관식
+    (1, "prog", "테스트 프로그램에서 참여한 수업을 골라 주세요", "checkbox", ["(가)풍선", "(나)전기", "(다)슬라임"]),
     (1, "sex", "성별은?", "choice", ["남자", "여자"]),
     (2, "s1", "수업이 재미있었다", "choice", ["매우 그렇다", "그렇다", "보통이다", "그렇지 않다"]),
     (2, "s2", "다시 참여하고 싶다", "choice", ["매우 그렇다", "그렇다", "보통이다", "그렇지 않다"]),
@@ -35,6 +37,11 @@ def page_html(drift: bool = False) -> str:
             opts = opts[:-1] + ["전혀 그렇지 않다"]
         if typ == "text":
             body = f'<input type="text" name="{name}">'
+        elif typ == "checkbox":
+            body = "".join(f'<label><input type="checkbox" name="{name}" value="{o}">{o}</label>' for o in opts)
+        elif typ == "custom":
+            body = "".join(f'<label><input type="radio" name="{name}" value="{o}">{o}</label>' for o in opts)
+            body += f'<label><input type="radio" name="{name}" value="__custom">기타</label><input type="text" name="{name}_custom">'
         else:
             body = "".join(f'<label><input type="radio" name="{name}" value="{o}">{o}</label>' for o in opts)
         pages.setdefault(page, []).append(f'<div class="q"><h3>{q}</h3>{body}</div>')
@@ -49,8 +56,9 @@ sb.onclick = async () => {{
   const g = await (await fetch('/api/response/{FORM_ID}/responseId')).json();
   const answers = {{}};
   for (const n of {names}) {{
-    const el = document.querySelector(`[name="${{n}}"]:checked`) || document.querySelector(`input[type=text][name="${{n}}"]`);
-    answers[n] = el ? el.value : null;
+    const checked = [...document.querySelectorAll(`[name="${{n}}"]:checked`)];
+    const el = checked[0] || document.querySelector(`input[type=text][name="${{n}}"]`);
+    answers[n] = checked.length > 1 ? checked.map(e => e.value) : (el ? el.value : null);
   }}
   const r = await fetch('/api/response/{FORM_ID}/submit', {{method: 'POST', body: JSON.stringify(window.MODE === 'no_id' ? {{answers}} : {{responseId: g.responseId, answers}})}});
   if (!r.ok && window.MODE !== 'error_redirect') return;

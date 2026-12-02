@@ -244,10 +244,10 @@ def humanize(src: Path, out: Path, form: schema.Form, *, seed: int, count: int =
             bad = None
         elif not f.allowed:
             continue  # 자유 입력 주관식은 무엇이 틀린 값인지 정할 수 없다
-        elif kind in ("다른 문항 보기", "보기 번호만 적음") and f.type != "choice":
+        elif kind in ("다른 문항 보기", "보기 번호만 적음") and not f.is_choice:
             continue
         elif kind == "다른 문항 보기":
-            others = [o for g in form.fields if g.type == "choice" and g.key != f.key
+            others = [o for g in form.fields if g.is_choice and g.key != f.key
                       for o in g.options if o not in f.options]
             if not others:
                 continue

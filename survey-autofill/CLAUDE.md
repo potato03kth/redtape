@@ -31,6 +31,7 @@ survey-autofill/
 ├── CLAUDE.md          # 이 파일
 ├── pyproject.toml
 ├── config.yaml
+├── local.yaml         # 저장소에 적지 않는 값(프로그램명). git 제외
 ├── debug.yaml         # 디버깅용 합성 데이터 설정(편집 레이어)
 ├── main.py
 ├── src/
@@ -88,6 +89,13 @@ cd survey-autofill
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e .            # 테스트까지: pip install -e '.[dev]'
 playwright install --with-deps chromium
+```
+
+`config.yaml` 옆에 `local.yaml`을 만든다(git에 올라가지 않음). 문항 문구에 들어가는 프로그램명처럼
+저장소에 적지 않는 값을 여기에 둔다. 없으면 무엇을 적어야 하는지 알려 주고 멈춘다.
+
+```yaml
+프로그램명: "..."     # 폼 문항에 나오는 프로그램 이름 그대로
 ```
 
 테스트: `pytest` (브라우저 테스트 포함 약 1분). Playwright 기본 chromium 대신 다른 실행 파일을 쓰려면
@@ -223,13 +231,29 @@ humanizer 실수 유형 (`src/synthetic.py`의 `ALL_KINDS`):
 | `febc4b33` 외 14개 | 만족도 리커트 | 매우 그렇다 / 그렇다 |
 | `5fc79ce5`, `2018f4fe` | 주관식 | . |
 
-## 미해결 (구현 전에 채울 것)
+## HAR로 확인된 사실 (아동 폼 `7S5kdMqAuJOQfAivnfcF`, 2026-12-02)
 
-- [ ] **두 폼의 전체 스키마.** 네트워크탭 필터를 "전체"로 두고 폼에 새로 진입한 뒤 HAR 저장 → `GET /v/{formId}` 문서 응답에서 필드 정의 추출 → `config.yaml` 작성.
-- [ ] **아동 폼(`7S5kdMqAuJOQfAivnfcF`) 매핑.** 위와 같은 방법으로 진행. 성인 폼과 필드 UUID가 다르다.
-- [ ] `35d3ffac`, `d06a8eaf`의 실제 질문 문구.
-- [ ] 리커트 문항별 `default` 값 (현장에서 "아니면 손 드세요"로 물은 기준 답).
-- [ ] HAR에서 submit 요청·응답 본문에 responseId가 어떤 키로 들어 있는지 확인.
-- [ ] 제출 버튼 문구(`ui.submit_button`), "다음 →" 버튼 문구 확인.
-- [ ] 실제 DOM에서 문항 컨테이너 찾기(`src/submit.py`의 `_question_container`)가 맞는지 첫 dry-run에서 확인. 왈라 폼 DOM을 아직 못 봤으므로 문항 문구 기준의 일반적인 탐색으로 짜 두었다.
+- 폼 정의는 `GET /v/{formId}` 문서의 RSC 데이터 `formPages`에 있다. **한 페이지에 27문항**이고 분기(조건부 이동)는 없다.
+  `config.yaml`의 아동 폼은 여기서 uuid·질문·보기를 그대로 옮긴 것이다.
+- 성인 폼 표의 UUID 앞부분과 아동 폼 UUID가 대부분 같다(폼을 복제해 만든 것으로 보임). 프로그램 문항만 다르다
+  (성인 `0e8a3051`, 아동 `5bb31d2b`). 그래도 보기 목록이 다르므로(예: 연령대) 성인 폼은 성인 HAR로 따로 채운다.
+- 문항 타입: `SHORT_TEXT`(참여시설명), `RADIO`, `CHECKBOX`(프로그램, 여러 개 선택 가능), `LONG_TEXT`(소감, 개선점).
+- 시설유형은 `hasCustomInput: true`(직접 입력 보기)가 있다. 이 도구는 네 보기 중 하나만 고른다.
+- 지역규모만 선택 문항이고 나머지 26개는 필수다. 주관식 두 개(소감, 개선점)도 필수다.
+- 지역 보기의 마지막은 `" 제주"`로, 번호 기호 없이 공백으로 시작한다(폼 원문).
+- 문항 문구 18개에 프로그램명이 들어 있다. 저장소에는 `{프로그램명}`으로 적고 `local.yaml` 값으로 채운다.
+- 제출: `POST /api/response/{formId}/submit` 요청 본문은 `{responseId, deviceId, response: {uuid: 값}}`,
+  응답 본문은 `{formId, responseId}`. 객관식·체크박스 값은 `["보기"]`, 주관식은 문자열.
+- 제출 버튼은 폼 설정의 `buttonLabel`이 비어 있어 왈라 기본 문구를 쓴다. 기본 문구는 화면에서 확인해야 한다
+  (`ui.submit_button`은 왈라 문구 표의 "제출"로 추정해 둠).
+- HAR 파일에는 기기 ID 등이 들어 있으므로 저장소에 올리지 않는다(`.gitignore`의 `*.har`).
+
+## 미해결
+
+- [ ] **성인 폼(`ftIyG1pSto90mnlABs1b`) 스키마.** 성인 폼에 새로 진입한 HAR의 `GET /v/{formId}`가 필요하다.
+- [ ] 리커트 문항별 `default` 값 (현장에서 "아니면 손 드세요"로 물은 기준 답). 지금은 default가 없어 모든 칸을 채워야 한다.
+- [ ] 필수 주관식(소감, 개선점)을 안 쓴 참가자는 무엇으로 입력할지.
+- [ ] 참여시설명 `known_values`에 실제 시설명 추가.
+- [ ] 제출 버튼 문구(`ui.submit_button`). 첫 dry-run에서 다르면 화면의 버튼 목록이 출력된다.
+- [ ] 실제 DOM에서 문항 컨테이너 찾기(`src/submit.py`의 `_question_container`)가 맞는지 첫 dry-run에서 확인. 왈라 폼 DOM을 아직 못 봤으므로 문항 문구 기준의 일반적인 탐색으로 짜 두었다. 체크박스·직접 입력 보기의 실제 마크업도 같이 확인.
 - [ ] 라파(Ubuntu 24.04, arm64)에서 `playwright install chromium`이 되는지, headless 실행 메모리가 충분한지 실제로 확인.
