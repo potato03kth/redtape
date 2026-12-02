@@ -93,13 +93,22 @@ DEFAULT_KINDS = tuple(k for k in ALL_KINDS if k not in SOLO_KINDS)
 
 
 def humanize(src: Path, out: Path, form: schema.Form, *, seed: int, count: int = 5,
-             kinds: tuple[str, ...] | list[str] | None = None) -> list[Mistake]:
+             kinds: tuple[str, ...] | list[str] | None = None,
+             weights: dict[str, float] | None = None,
+             fields: list[str] | None = None,
+             sheets: tuple[str, ...] = (SHEET_PEOPLE, SHEET_INFO)) -> list[Mistake]:
     """합성 엑셀(src)에 사람이 낼 법한 입력 실수를 count개 넣어 out으로 저장하고, 넣은 실수 목록을 돌려준다.
 
-    kinds로 유형을 고를 수 있다(기본: 머리글 오타를 뺀 전부). check가 돌려준 문제 목록에
-    각 Mistake의 (시트, 행, key)가 모두 나와야 한다.
+    kinds   쓸 유형 (기본: 머리글 오타를 뺀 전부)
+    weights 유형별 뽑힐 비율. 없는 유형은 1. 0이면 쓰지 않음
+    fields  실수를 넣을 문항 key (기본: 전부). row_id 유형은 문항과 무관
+    sheets  실수를 넣을 시트
+    check가 돌려준 문제 목록에 각 Mistake의 (시트, 행, key)가 모두 나와야 한다.
     """
-    kinds = tuple(kinds or DEFAULT_KINDS)
+    weights = weights or {}
+    kinds = tuple(k for k in (kinds or DEFAULT_KINDS) if weights.get(k, 1) > 0)
+    if not kinds:
+        raise ValueError("가중치가 0보다 큰 실수 유형이 없습니다.")
     unknown = [k for k in kinds if k not in ALL_KINDS]
     if unknown:
         raise ValueError(f"모르는 실수 유형: {unknown}. 가능한 값: {', '.join(ALL_KINDS)}")
@@ -113,13 +122,18 @@ def humanize(src: Path, out: Path, form: schema.Form, *, seed: int, count: int =
     people, info = wb[SHEET_PEOPLE], wb[SHEET_INFO]
     header = [c.value for c in people[1]]
     rows = list(range(2, people.max_row + 1))
-    pcols = {j: form.field(h) for j, h in enumerate(header) if j}
+    pcols = {j: form.field(h) for j, h in enumerate(header) if j and (not fields or h in fields)}
+    allow_people, allow_info = SHEET_PEOPLE in sheets, SHEET_INFO in sheets
+    info_rows = [row for row in info.iter_rows(min_row=3) if not fields or row[0].value in fields]
+    kind_weights = [weights.get(k, 1) for k in kinds]
     mistakes: list[Mistake] = []
     used: set[tuple[int, str]] = set()   # (행, key)
     whole_rows: set[int] = set()         # row_id 실수가 들어간 행
     info_used: set[str] = set()
 
     if kinds == SOLO_KINDS:
+        if not pcols:
+            raise ValueError("머리글 오타를 넣을 참가자 문항이 없습니다 (fields 설정 확인).")
         j = rng.choice(list(pcols))
         bad = VALUE_KINDS["띄어쓰기 추가"](header[j]) or header[j] + " "
         people.cell(row=1, column=j + 1).value = bad
@@ -133,12 +147,19 @@ def humanize(src: Path, out: Path, form: schema.Form, *, seed: int, count: int =
     tries = 0
     while len(mistakes) < count and tries < count * 100:
         tries += 1
-        kind = rng.choice(kinds)
+        kind = rng.choices(kinds, weights=kind_weights)[0]
 
         # 값 변형은 참가자 칸뿐 아니라 수업정보 공통값에도 생긴다
-        on_info = kind in INFO_KINDS or (kind in VALUE_KINDS and rng.random() < 0.3)
+        if kind in INFO_KINDS:
+            on_info = True
+        elif kind in VALUE_KINDS:
+            on_info = not allow_people or (allow_info and rng.random() < 0.3)
+        else:
+            on_info = False
+        if (on_info and not allow_info) or (not on_info and not allow_people):
+            continue
         if on_info:
-            cells = [row for row in info.iter_rows(min_row=3) if row[0].value not in info_used]
+            cells = [row for row in info_rows if row[0].value not in info_used]
             if not cells:
                 continue
             row = rng.choice(cells)
@@ -177,6 +198,8 @@ def humanize(src: Path, out: Path, form: schema.Form, *, seed: int, count: int =
             mistakes.append(Mistake(SHEET_PEOPLE, r, "row_id", kind, bad))
             continue
 
+        if not pcols:
+            continue
         j = rng.choice(list(pcols))
         f = pcols[j]
         if (r, f.key) in used:

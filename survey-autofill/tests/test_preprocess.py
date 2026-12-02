@@ -1,9 +1,9 @@
 import pytest
 from openpyxl import load_workbook
 
-from src import preprocess, synthetic
+from src import debugcfg, preprocess, synthetic
 
-from conftest import INFO, ROWS, write_xlsx
+from conftest import INFO, ROOT, ROWS, write_xlsx
 
 
 def test_builds_complete_answers(work, cfg, form):
@@ -98,12 +98,17 @@ def _assert_caught(mistakes, probs):
         assert ok, (m, probs)
 
 
-@pytest.mark.parametrize("seed", range(12))
+# 테스트 강도는 저장소의 debug.yaml(test 항목)에서 읽는다
+DEBUG = debugcfg.load(ROOT / "debug.yaml")
+
+
+@pytest.mark.parametrize("seed", range(DEBUG.test_seeds))
 def test_check_catches_every_humanized_mistake(work, cfg, form, seed):
-    src = synthetic.randomize(form, work / "r.xlsx", n=12, seed=seed)
+    src = synthetic.randomize(form, work / "r.xlsx", n=DEBUG.test_n, seed=seed)
     bad = work / "bad.xlsx"
-    mistakes = synthetic.humanize(src, bad, form, seed=seed, count=8)
-    assert len(mistakes) == 8
+    mistakes = synthetic.humanize(src, bad, form, seed=seed, count=DEBUG.test_count,
+                                  kinds=DEBUG.active_kinds(), weights=DEBUG.weights, sheets=DEBUG.sheets)
+    assert len(mistakes) == DEBUG.test_count
     _assert_caught(mistakes, _problems(bad, cfg))
 
 

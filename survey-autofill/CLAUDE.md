@@ -20,7 +20,9 @@
 | 누가 | 무엇을 만지나 |
 |---|---|
 | 일반 사용자(대리 입력자) | **엑셀 하나.** `python main.py run <xlsx>` 한 줄로 끝까지 간다. `status`로 진행 상황을 본다. |
-| 고급 사용자 | 엑셀 생성 규약(`config.yaml`, `template`), 단계별 명령(`check`/`dry-run`/`submit`), 디버깅용 합성 데이터(`debug-data`). 거기까지다. |
+| 고급 사용자 | 엑셀 생성 규약(`config.yaml`, `template`), 단계별 명령(`check`/`dry-run`/`submit`), 디버깅용 합성 데이터(`debug-data`, 설정은 `debug.yaml`). 거기까지다. |
+
+편집할 수 있는 것은 코드가 아니라 설정 파일(편집 레이어)에 둔다. 폼이 바뀌면 `config.yaml`, 디버깅 강도를 바꾸려면 `debug.yaml`만 고친다.
 
 ## 구조와 각 요소의 이유
 
@@ -29,6 +31,7 @@ survey-autofill/
 ├── CLAUDE.md          # 이 파일
 ├── pyproject.toml
 ├── config.yaml
+├── debug.yaml         # 디버깅용 합성 데이터 설정(편집 레이어)
 ├── main.py
 ├── src/
 │   ├── schema.py      # config.yaml 로드·스키마 완성도 검사
@@ -37,6 +40,7 @@ survey-autofill/
 │   ├── process.py     # 파일별 단계 진행 기록(append-only)
 │   ├── template.py    # 엑셀 템플릿 생성
 │   ├── synthetic.py   # 디버깅용 합성 데이터 (randomizer, humanizer)
+│   ├── debugcfg.py    # debug.yaml 로드·검증
 │   └── submit.py
 ├── tests/             # pytest. 로컬 가짜 폼(tests/mockform.py)으로 브라우저 흐름까지 검증
 ├── 입력자료/
@@ -117,6 +121,19 @@ humanizer 실수 유형 (`src/synthetic.py`의 `ALL_KINDS`):
 | 단독 | 머리글 오타 (머리글이 틀리면 행 검증 전에 멈추므로 다른 유형과 섞지 않는다) |
 
 테스트는 유형마다, 그리고 섞은 경우마다 check가 넣은 실수를 모두 잡는지 확인한다.
+
+`debug.yaml`에서 조절하는 것 (명령줄 옵션이 있으면 그쪽이 우선):
+
+| 항목 | 뜻 |
+|---|---|
+| `randomizer.n`, `seed` | 합성 응답자 수, seed |
+| `humanizer.count` / `row_density` | 파일당 실수 개수 / 응답자 행 대비 실수 비율 |
+| `humanizer.sheets`, `fields` | 실수를 넣을 시트, 문항 |
+| `humanizer.weights` | 유형별 뽑힐 비율 (0이면 제외) |
+| `test.seeds`, `n`, `count` | 섞인 실수 테스트를 몇 개 seed로, 몇 명·몇 개씩 돌릴지 |
+
+조절 인자는 **검증기를 얼마나 세게 시험하느냐**에 관한 것만 둔다. randomizer는 보기 목록에서 균등하게 고르며,
+응답 분포(평균·비율·인구 구성 등)를 맞추는 설정이나 그런 설정을 꽂을 자리는 만들지 않는다(원칙 4).
 
 `run`의 확인 단계에서는 `제출`을 정확히 입력해야 진행한다. 그 밖의 입력은 제출 없이 끝낸다.
 `--headed`를 붙이면 브라우저 창을 띄운다(데스크톱에서 화면 확인할 때).

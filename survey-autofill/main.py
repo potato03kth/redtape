@@ -11,7 +11,7 @@
   python main.py submit  <xlsx> [--headed]
 
 디버깅 전용 (실제 제출 불가):
-  python main.py debug-data <성인|아동> [--n 20] [--seed 1] [--humanize 5] [--kinds 뒤 공백,row_id 중복]
+  python main.py debug-data <성인|아동> [--humanize [K]] [--n N] [--seed S] [--kinds 유형,유형]   # 설정: debug.yaml
 """
 
 from __future__ import annotations
@@ -192,27 +192,48 @@ def cmd_template(cfg: schema.Config, which: str | None) -> int:
     return 1 if failed else 0
 
 
-def cmd_debug_data(cfg: schema.Config, form_name: str, n: int, seed: int, humanize: int, kinds: str | None) -> int:
-    from src import synthetic
+def cmd_debug_data(cfg: schema.Config, args: argparse.Namespace) -> int:
+    """debug.yaml 설정으로 합성 데이터를 만든다. 명령줄 옵션이 있으면 그 값이 우선."""
+    from src import debugcfg, synthetic
 
     try:
-        form = schema.validate_form(cfg, form_name, need_ui=False)
+        form = schema.validate_form(cfg, args.form, need_ui=False)
+        st = debugcfg.load(args.debug_config)
     except schema.SchemaError as e:
         _print_problems("합성 데이터를 만들 수 없습니다", e.problems)
         return 1
-    out = synthetic.randomize(form, INPUT_DIR / f"_합성_{form_name}_s{seed}.xlsx", n=n, seed=seed)
-    log.info("합성 데이터(디버깅 전용, 제출 불가): %s", _rel(out))
-    if humanize:
-        bad = INPUT_DIR / f"_합성_{form_name}_s{seed}_실수{humanize}.xlsx"
-        try:
-            mistakes = synthetic.humanize(out, bad, form, seed=seed, count=humanize,
-                                          kinds=[k.strip() for k in kinds.split(",")] if kinds else None)
-        except ValueError as e:
-            log.error("%s", e)
-            return 1
-        log.info("입력 실수 %d개를 넣은 파일: %s", len(mistakes), _rel(bad))
-        for m in mistakes:
-            log.info("  [%s %d행] %s: %s (%r)", m.sheet, m.row, m.key, m.kind, m.value)
+    except debugcfg.DebugConfigError as e:
+        _print_problems(f"{args.debug_config.name} 설정 오류", e.problems)
+        return 1
+    if problems := debugcfg.check_fields(st, form):
+        _print_problems(f"{args.debug_config.name} 설정 오류", problems)
+        return 1
+
+    n = args.n or st.n
+    seed = st.seed if args.seed is None else args.seed
+    out = synthetic.randomize(form, INPUT_DIR / f"_합성_{form.name}_s{seed}.xlsx", n=n, seed=seed)
+    log.info("합성 데이터(디버깅 전용, 제출 불가): %s, 응답자 %d명", _rel(out), n)
+    if args.humanize is None:
+        return 0
+
+    count = args.humanize if args.humanize > 0 else st.mistake_count(n)
+    kinds = [k.strip() for k in args.kinds.split(",")] if args.kinds else None
+    bad = INPUT_DIR / f"_합성_{form.name}_s{seed}_실수{count}.xlsx"
+    try:
+        mistakes = synthetic.humanize(
+            out, bad, form, seed=seed, count=count,
+            kinds=kinds or st.active_kinds(),
+            weights=None if kinds else st.weights,  # --kinds를 주면 그 유형만 균등하게
+            fields=st.fields or None, sheets=st.sheets,
+        )
+    except ValueError as e:
+        log.error("%s", e)
+        return 1
+    log.info("입력 실수 %d개를 넣은 파일: %s", len(mistakes), _rel(bad))
+    if len(mistakes) < count:
+        log.warning("요청한 %d개 중 %d개만 넣었습니다 (대상 문항·시트가 좁거나 응답자가 적음).", count, len(mistakes))
+    for m in mistakes:
+        log.info("  [%s %d행] %s: %s (%r)", m.sheet, m.row, m.key, m.kind, m.value)
     return 0
 
 
@@ -233,11 +254,12 @@ def main(argv: list[str] | None = None) -> int:
     t.add_argument("form", nargs="?", help="성인 / 아동 (생략 시 전부)")
     d = sub.add_parser("debug-data", help="디버깅용 합성 엑셀 생성 (실제 제출 불가)")
     d.add_argument("form", help="성인 / 아동")
-    d.add_argument("--n", type=int, default=20, help="합성 응답자 수")
-    d.add_argument("--seed", type=int, default=1)
-    d.add_argument("--humanize", type=int, default=0, metavar="K", help="입력 실수 K개를 넣은 파일도 함께 생성")
-    d.add_argument("--kinds", help="humanizer 실수 유형(쉼표로 구분). 생략 시 '머리글 오타'를 뺀 전부. "
-                                   "유형 목록: src/synthetic.py의 ALL_KINDS")
+    d.add_argument("--n", type=int, help="합성 응답자 수 (기본: debug.yaml)")
+    d.add_argument("--seed", type=int, help="기본: debug.yaml")
+    d.add_argument("--humanize", type=int, nargs="?", const=0, metavar="K",
+                   help="입력 실수를 넣은 파일도 생성. K를 생략하면 debug.yaml의 count/row_density")
+    d.add_argument("--kinds", help="humanizer 실수 유형(쉼표로 구분). 주면 debug.yaml 가중치 대신 이 유형만 균등하게")
+    d.add_argument("--debug-config", type=Path, default=ROOT / "debug.yaml", help="디버깅 설정 파일 (기본: debug.yaml)")
     args = ap.parse_args(argv)
 
     run_id = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -247,7 +269,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "template":
         return cmd_template(cfg, args.form)
     if args.cmd == "debug-data":
-        return cmd_debug_data(cfg, args.form, args.n, args.seed, args.humanize, args.kinds)
+        return cmd_debug_data(cfg, args)
 
     app = App(cfg, run_id, headed=getattr(args, "headed", False))
     if args.cmd == "run":
