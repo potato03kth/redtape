@@ -247,6 +247,7 @@ def run(batch: Batch, cfg: Config, *, dry_run: bool, ledger: L.Ledger, evidence_
             for n, r in enumerate(todo, start=1):
                 log.info("[%d/%d] row_id %s", n, len(todo), r.row_id)
                 # 행마다 새 컨텍스트: 폼의 "브라우저에 저장" 임시저장이 다음 사람에게 새지 않게
+                # locale은 ko-KR 고정: 화면 문구가 브라우저 언어를 따라 바뀐다(영어면 "Submit response", "* Required")
                 context = browser.new_context(viewport=cfg.run.get("viewport"), locale="ko-KR")
                 context.set_default_timeout(timeout)
                 page = context.new_page()
